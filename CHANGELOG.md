@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Turn an SVG into an EPS file for a print shop, or into an EMF file for Word and PowerPoint.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Setup works from PowerShell 7 on Windows.
 
