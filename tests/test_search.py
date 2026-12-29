@@ -71,6 +71,7 @@ FIRST = {
     "rig a character": ("animation.character.rig-after-effects", "animation.rig-2d.from-layers"),
     "render a 3d model": ("3d.render.still", "3d.render.turntable"),
     "3d model thumbnail": "3d.render.still",
+    "svg to lottie": "vector.convert.to-lottie",
     "turntable video": "3d.render.turntable",
     "unwrap a 3d model": "3d.uv.unwrap",
     "paint a 3d model": "3d.uv.unwrap",
