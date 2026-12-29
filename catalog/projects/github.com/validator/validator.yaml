@@ -9,14 +9,14 @@ forms:
 - cli
 - service
 integration: cli
-install: npm install vnu-jar / brew install vnu
+install: vnu.jar from the npm package vnu-jar
 activity:
   stars: 2019
   last_push: '2026-12-17'
   latest_release: latest (rolling, 2026-12-17)
   archived: false
-status: triaged
+status: integrated
 selected_for:
 - vector.svg.validate
 notes: 'vector-design-font: W3C''s own checker; validates standalone SVG and returns JSON.'
-risks: Needs a Java runtime.
+risks: Needs a Java runtime, which the jdk4py wheel provides.

@@ -1,0 +1,56 @@
+machine: vnu
+kind: provider
+implements: provider-protocol@1
+summary: Check SVG files with the Nu Html Checker, the checker behind the W3C's validator.
+
+upstream:
+  repo: https://github.com/validator/validator
+  package: npm:vnu-jar
+  version: "26.12.22"
+  license: MIT
+  forms: [cli, service]
+integration: cli
+
+# The checker is one Java archive, the same file on every platform. The Java runtime
+# that runs it comes from the pinned jdk4py wheel, so nothing is installed system-wide.
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+  binary:
+    darwin-arm64:
+      url: https://registry.npmjs.org/vnu-jar/-/vnu-jar-26.12.22.tgz
+      sha256: 1350f94d396a5efef624a887a7292737e37eb9b68fcdb4e09fcd32eec4ee984f
+      extract: package/build/dist/vnu.jar
+      executable: vnu.jar
+    darwin-x86_64:
+      url: https://registry.npmjs.org/vnu-jar/-/vnu-jar-26.12.22.tgz
+      sha256: 1350f94d396a5efef624a887a7292737e37eb9b68fcdb4e09fcd32eec4ee984f
+      extract: package/build/dist/vnu.jar
+      executable: vnu.jar
+    linux-x86_64:
+      url: https://registry.npmjs.org/vnu-jar/-/vnu-jar-26.12.22.tgz
+      sha256: 1350f94d396a5efef624a887a7292737e37eb9b68fcdb4e09fcd32eec4ee984f
+      extract: package/build/dist/vnu.jar
+      executable: vnu.jar
+    linux-arm64:
+      url: https://registry.npmjs.org/vnu-jar/-/vnu-jar-26.12.22.tgz
+      sha256: 1350f94d396a5efef624a887a7292737e37eb9b68fcdb4e09fcd32eec4ee984f
+      extract: package/build/dist/vnu.jar
+      executable: vnu.jar
+    windows-x86_64:
+      url: https://registry.npmjs.org/vnu-jar/-/vnu-jar-26.12.22.tgz
+      sha256: 1350f94d396a5efef624a887a7292737e37eb9b68fcdb4e09fcd32eec4ee984f
+      extract: package/build/dist/vnu.jar
+      executable: vnu.jar
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - vector.svg.validate@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

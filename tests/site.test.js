@@ -106,6 +106,7 @@ test("search distinguishes reading, creating and editing the same kind of file",
     "compress 3D model": "3d.format.compress",
     "optimize 3D model": "3d.format.optimize",
     "SVG to embroidery": "vector.convert.embroidery",
+    "check SVG for errors": "vector.svg.validate",
     "pack texture channels": "material.texture.channel-pack",
   })) {
     assert.equal(CWSearch.search(index, query)[0]?.item.id, id, query);

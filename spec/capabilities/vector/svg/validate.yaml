@@ -1,0 +1,9 @@
+capability: vector.svg.validate
+version: 1.0.0
+summary: Check an SVG for errors against the SVG specification and list each problem with its line, such as broken markup, unknown elements, misspelled attributes, duplicate IDs and bad path data.
+inputs:
+  vector: { type: Vector, primary: true }
+outputs:
+  report: { type: Data, primary: true }
+settings: {}
+deterministic: true
