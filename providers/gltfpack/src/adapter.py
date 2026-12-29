@@ -5,6 +5,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 
 PROVIDER = "gltfpack"
 
@@ -20,6 +21,14 @@ def _binary():
     if not os.path.isfile(found):
         raise ValueError("the verified 3D converter is missing. Prepare the tool again")
     return found
+
+
+def _glb(document, data):
+    text = json.dumps(document).encode()
+    text += b" " * (-len(text) % 4)
+    data += b"\0" * (-len(data) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON") + text
+            + struct.pack("<I4s", len(data), b"BIN\0") + data)
 
 
 def _glb_document(path):
@@ -87,6 +96,11 @@ LOSSES = re.compile(r"^Warning: ((?:unable to|required extension|ignoring primit
 TEXTURES = {"webp": ["-tw"], "ktx2": ["-tc"], "ktx2-detailed": ["-tu", "-tj", "4"]}
 
 
+def _texture_options(s, kind):
+    options = [*TEXTURES[kind], "-tq", str(max(1, round(s.get("quality", 80) / 10)))]
+    return options + ["-tl", str(s["max_size"])] if s.get("max_size") else options
+
+
 def _texture_kinds(model):
     return {image.get("mimeType") or image.get("uri", "")[5:].split(";")[0] for image in model.get("images", [])}
 
@@ -109,10 +123,7 @@ def compress_textures(inputs, s, out_dir):
     if kinds & {"image/webp", "image/ktx2"}:
         # gltfpack would pass these through at their old size and quality
         raise ValueError("this model already has WebP or KTX2 textures. Start from the version with PNG or JPEG textures")
-    extra = ["-noq", "-ke", "-ac", "-af", "0", *TEXTURES[s.get("format", "webp")],
-             "-tq", str(max(1, round(s.get("quality", 80) / 10)))]
-    if s.get("max_size"):
-        extra += ["-tl", str(s["max_size"])]
+    extra = ["-noq", "-ke", "-ac", "-af", "0", *_texture_options(s, s.get("format", "webp"))]
     if not any("TANGENT" in target for mesh in model.get("meshes", [])
                for part in mesh["primitives"] for target in part.get("targets", [])):
         extra.append("-kv")     # keeps spare UV sets, but writes invalid files for morphed tangents
@@ -129,10 +140,77 @@ def compress_textures(inputs, s, out_dir):
     return result
 
 
+# gltfpack picks the colour space and the tuning of a texture from the place it has in a material
+SLOTS = {"color": {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+         "normal": {"normalTexture": {"index": 0}},
+         "data": {"pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}}}}
+
+
+def _is_turned(jpeg):
+    """Whether a JPEG asks viewers to turn it, which a texture cannot do."""
+    at = 2
+    while jpeg[at:at + 1] == b"\xff" and jpeg[at + 1:at + 2] != b"\xda":
+        size = int.from_bytes(jpeg[at + 2:at + 4], "big")
+        if jpeg[at + 1:at + 2] == b"\xe1" and jpeg[at + 4:at + 10] == b"Exif\0\0":
+            exif = jpeg[at + 10:at + 2 + size]
+            order = "little" if exif[:2] == b"II" else "big"
+            start = int.from_bytes(exif[4:8], order)
+            for entry in range(start + 2, start + 2 + 12 * int.from_bytes(exif[start:start + 2], order), 12):
+                if int.from_bytes(exif[entry:entry + 2], order) == 0x0112:
+                    return int.from_bytes(exif[entry + 8:entry + 10], order) > 1
+        at += 2 + max(size, 2)
+    return False
+
+
+def compress_picture(inputs, s, out_dir):
+    with open(inputs["image"]["path"], "rb") as f:
+        picture = f.read()
+    if picture.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime = "image/png"
+    elif picture.startswith(b"\xff\xd8"):
+        mime = "image/jpeg"
+        if _is_turned(picture):
+            raise ValueError("this photo is stored sideways. Run image.geometry.auto-orient on it first")
+    else:
+        raise ValueError("textures start from a PNG or JPEG. Save the picture as PNG with image.format.convert first")
+    # gltfpack works on models, so the picture travels on a triangle
+    triangle = struct.pack("<15f", 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1)
+    model = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+             "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}],
+             "materials": [SLOTS[s.get("kind", "color")]],
+             "textures": [{"source": 0}], "images": [{"bufferView": 2, "mimeType": mime}],
+             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                            "min": [0, 0, 0], "max": [1, 1, 0]},
+                           {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}],
+             "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                             {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                             {"buffer": 0, "byteOffset": 60, "byteLength": len(picture)}],
+             "buffers": [{"byteLength": 60 + len(picture)}]}
+    with tempfile.TemporaryDirectory() as work:
+        carrier = os.path.join(work, "texture.glb")
+        with open(carrier, "wb") as f:
+            f.write(_glb(model, triangle + picture))
+        options = _texture_options(s, "ktx2-detailed" if s.get("detailed") else "ktx2")
+        made = _run({"mesh": {"path": carrier}}, work, options, LOSSES)["mesh"]["path"]
+        packed = _glb_document(made)
+        view = packed["bufferViews"][packed["images"][0]["bufferView"]]
+        with open(made, "rb") as f:
+            f.seek(12)
+            f.seek(28 + struct.unpack("<I", f.read(4))[0] + view.get("byteOffset", 0))
+            texture = f.read(view["byteLength"])
+    out = os.path.join(out_dir, "image.ktx2")
+    with open(out, "wb") as f:
+        f.write(texture)
+    width, height = struct.unpack_from("<2I", texture, 20)
+    return {"image": {"path": out, "format": "ktx2",
+                      "props": {"width": width, "height": height, "bytes": len(texture), "source_bytes": len(picture)}}}
+
+
 HANDLERS = {
     "3d.format.optimize": optimize,
     "3d.format.compress": compress,
     "3d.texture.compress": compress_textures,
+    "material.convert.ktx2": compress_picture,
 }
 
 
@@ -175,7 +253,7 @@ def main():
         except Unsupported as exc:
             resp = _error(rid, "provider.unsupported", f"gltfpack does not implement {exc}", "check machine.yaml bindings")
         except Exception as exc:
-            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid 3D model")
+            resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid 3D model or texture")
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 
