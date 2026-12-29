@@ -74,6 +74,8 @@ FIRST = {
     "turntable video": "3d.render.turntable",
     "unwrap a 3d model": "3d.uv.unwrap",
     "paint a 3d model": "3d.uv.unwrap",
+    "wood floor": "material.generate.procedural",
+    "wood material": "material.generate.procedural",
     "shadow art": "vector.convert.shadow-sculpture",
     "object with different shadows": "vector.convert.shadow-sculpture",
     "fix stl for printing": ("3d.print.ready-mesh", "3d.mesh.repair"),

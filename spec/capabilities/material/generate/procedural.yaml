@@ -1,0 +1,22 @@
+capability: material.generate.procedural
+version: 1.0.0
+title: Make a brick, tile, wood or plaster material
+summary: Make a seamless brick wall, tile, wood floor or plaster texture for a game or 3D scene in the colours of a palette, with its normal, height and roughness maps.
+inputs:
+  palette: { type: Palette, primary: true, description: "the last colour fills the joints and the others are shared out over the bricks, tiles or boards; a single colour gets darker joints; plaster blends all of them" }
+outputs:
+  color: { type: Image, primary: true, description: "the plain colours, without light or shadow" }
+  normal: { type: Image, description: "the direction each point faces, for the light" }
+  height: { type: Image, description: "how high each point is, in 16 bits, for displacement; white is high" }
+  roughness: { type: Image, description: "how matt each point is; white is matt, black is glossy" }
+settings:
+  pattern: { type: string, enum: [brick, tile, wood, plaster], default: brick, description: "what the material looks like" }
+  size: { type: integer, minimum: 64, maximum: 4096, default: 1024, description: "width and height of the pictures in pixels; 4096 takes minutes" }
+  rows: { type: integer, minimum: 2, maximum: 40, default: 8, description: "rows of bricks, tiles or boards from top to bottom, or lumps in plaster; bricks need an even number, so an odd one becomes one more" }
+  gap: { type: number, minimum: 0, maximum: 0.4, default: 0.12, description: "width of the joints, as a part of the height of a row; plaster has none" }
+  variation: { type: number, minimum: 0, maximum: 1, default: 0.5, description: "how much one brick, tile or board differs from the next" }
+  wear: { type: number, minimum: 0, maximum: 1, default: 0.3, description: "0 is new; more adds crooked edges, chips, pores and stains" }
+  strength: { type: number, minimum: 0.05, maximum: 10, default: 1, description: "how deep the relief looks" }
+  green: { type: string, enum: [up, down], default: up, description: "up is the OpenGL way of glTF files, down is the DirectX way, which Unreal Engine wants" }
+  seed: { type: integer, minimum: 0, maximum: 1000000, default: 1, description: "change it for another variation; the same number gives the same material" }
+deterministic: true

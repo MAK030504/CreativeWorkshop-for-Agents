@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Make seamless brick, tile, wood and plaster materials for games and 3D scenes in the colours of a palette.
 - Titles behind people keep the exact colours of full-range video. Blues became slightly weaker before.
 - Setup works from PowerShell 7 on Windows.
 

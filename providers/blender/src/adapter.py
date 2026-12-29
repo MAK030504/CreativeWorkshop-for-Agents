@@ -1,9 +1,10 @@
-"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer and lays their surface out flat."""
+"""Blender provider: speaks provider-protocol@1, renders 3D models with the Cycles path tracer, lays their surface out flat and makes materials."""
 import io
 import json
 import logging.handlers
 import math
 import os
+import re
 import sys
 import tempfile
 import zipfile
@@ -20,6 +21,7 @@ PROVIDER, VERSION = "blender", "5.3.1"
 SAMPLES = {"still": 32, "frame": 8}      # rays for each pixel; with denoising, more is hardly visible
 MOST_PIXELS = 4096 * 4096
 MOST_FACES = 1_000_000
+MOST_COLOURS = 64
 # Degrees around the model from its front, and above the ground.
 VIEWS = {"three-quarter": (35, 20), "front": (0, 0), "right": (90, 0), "back": (180, 0), "left": (270, 0), "top": (0, 90), "bottom": (0, -90)}
 DAMAGED = "some corners of this model have no place"
@@ -125,6 +127,62 @@ def unwrap_model(path, settings, out_dir, painting=None):
                      "props": {"faces": faces, "pieces": pieces, "gap": gap, "used": round(float(unwrap.used(flat)), 3), "format": "glb"}},
             "picture": {"path": outs["picture.png"], "format": "png", "props": {**square, "width": picture.width, "height": picture.height}},
             "layout": {"path": outs["layout.png"], "format": "png", "props": square}}
+
+
+def make_material(path, settings, out_dir):
+    colours, warnings = _read_palette(path), []
+    if settings["pattern"] == "brick" and settings["rows"] % 2:         # every other row is moved by half a brick
+        settings = {**settings, "rows": settings["rows"] + 1}
+        warnings.append(f"bricks only repeat with an even number of rows, so there are {settings['rows']}")
+    _load_blender()
+    import material     # needs Blender
+    with tempfile.TemporaryDirectory(dir=out_dir) as work:
+        try:
+            pictures, depth = material.draw(colours, settings, work)
+        except material.Unavailable:
+            raise Stop("provider.cannot-start", "the part that paints materials does not work on this computer", "use another computer, best with Linux, Windows or macOS on a common processor") from None
+        for name, picture in pictures.items():
+            picture.save(os.path.join(work, f"{name}.png"))
+        for name in pictures:
+            os.replace(os.path.join(work, f"{name}.png"), os.path.join(out_dir, f"{name}.png"))
+    square = {"width": settings["size"], "height": settings["size"], "format": "png"}
+    outs = {name: {"path": os.path.join(out_dir, f"{name}.png"), "format": "png", "props": dict(square)} for name in pictures}
+    outs["height"]["props"]["depth"] = round(depth, 5)      # from black to white, as a part of the width
+    if warnings:
+        outs["color"]["props"]["warnings"] = warnings
+    return outs
+
+
+def _read_palette(path):
+    """The colours of our own palettes, or of those of GIMP, Inkscape and Krita, as red, green and blue up to 255."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+        if text.startswith("GIMP Palette"):
+            rows = [re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)(?:\s|$)", line) for line in text.splitlines()[1:]]
+            colours = [[int(part) for part in row.groups()] for row in rows if row]
+        else:
+            colours = [_read_colour(item) for item in json.loads(text)["colors"]]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+        raise Stop("palette.unreadable", f"this palette could not be read: {exc}", "make one from a picture with image.analyze.palette") from None
+    if not colours:
+        raise Stop("palette.empty", "there are no colours in this palette", "add at least one colour")
+    if any(not 0 <= part <= 255 for colour in colours for part in colour):
+        raise Stop("palette.unreadable", "a colour of this palette is outside 0 to 255", "correct its red, green and blue")
+    if len(colours) > MOST_COLOURS:
+        raise Stop("palette.too-large", f"{len(colours)} colours are too many for a material", f"keep the {MOST_COLOURS} most important ones")
+    return colours
+
+
+def _read_colour(item):
+    if isinstance(item, dict):
+        if not isinstance(item.get("hex"), str):
+            red, green, blue = (float(part) for part in item["rgb"])
+            return [red, green, blue]
+        item = item["hex"]
+    if not isinstance(item, str):
+        raise ValueError(f"{item!r} is not a colour")
+    return list(ImageColor.getrgb(item.strip())[:3])
 
 
 def _as_glb(path, copy):
@@ -488,7 +546,8 @@ def _visible(scene, ground, work):
         ground.hide_render, cycles.samples, cycles.use_denoising = before
 
 
-HANDLERS = {"3d.render.frames": render_frames, "3d.render.still": render_still, "3d.uv.unwrap": unwrap_model}
+HANDLERS = {"3d.render.frames": render_frames, "3d.render.still": render_still, "3d.uv.unwrap": unwrap_model,
+            "material.generate.procedural": make_material}
 
 
 def invoke(params):
@@ -497,7 +556,7 @@ def invoke(params):
         raise Stop("provider.unsupported", f"Blender does not implement {capability}", "check machine.yaml bindings")
     inputs = params["inputs"]
     more = {"painting": inputs["painting"]["path"]} if inputs.get("painting") else {}
-    return {"outputs": HANDLERS[capability](inputs["mesh"]["path"], params["settings"], params["output_dir"], **more)}
+    return {"outputs": HANDLERS[capability]((inputs.get("mesh") or inputs["palette"])["path"], params["settings"], params["output_dir"], **more)}
 
 
 def describe(_params):
@@ -530,7 +589,7 @@ def _reply(line):
     except Stop as exc:
         return _error(request_id, exc.code, str(exc), exc.fix)
     except Exception as exc:
-        return _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a 3D model")
+        return _error(request_id, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a 3D model, or a palette for a material")
 
 
 def main():

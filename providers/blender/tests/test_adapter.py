@@ -1049,5 +1049,117 @@ for name in [name for name in dir(RenderTests) if name.startswith("test_")]:
     setattr(UnwrapTests, name, None)
 
 
+class MaterialTests(unittest.TestCase):
+    USUAL = {"pattern": "brick", "size": 128, "rows": 4, "gap": 0.12, "variation": 0.5, "wear": 0.3, "strength": 1, "green": "up", "seed": 1}
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="{shot} #1 ")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def save(self, text, name="colours.palette"):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+        return path
+
+    def make(self, *colours, palette=None, **settings):
+        out = tempfile.mkdtemp(dir=self.tmp)
+        result = adapter.make_material(palette or self.save({"colors": colours or ["#a4503a", "#c9c0b2"]}), {**self.USUAL, **settings}, out)
+        self.assertEqual(sorted(os.listdir(out)), ["color.png", "height.png", "normal.png", "roughness.png"])       # nothing half-made is left behind
+        maps = {}
+        for name, made in result.items():
+            with Image.open(made["path"]) as picture:
+                self.assertEqual(picture.size, (made["props"]["width"], made["props"]["height"]))
+                maps[name] = np.asarray(picture).astype(float)
+        return maps, result
+
+    def test_every_pattern_repeats_without_a_join(self):
+        for pattern in ("brick", "tile", "wood", "plaster"):
+            with self.subTest(pattern):
+                maps, _ = self.make("#b5834f", "#a06f3f", "#2e1d10", pattern=pattern, rows=3 if pattern != "brick" else 4, size=192)
+                for name, picture in maps.items():
+                    self.assertGreater(np.ptp(picture), 0, name)
+                    for axis in (0, 1):         # the step over the edge is like the steps inside
+                        steps = np.abs(np.roll(picture, -1, axis) - picture)
+                        edge = np.take(steps, -1, axis).mean()
+                        self.assertLessEqual(edge, np.moveaxis(steps, axis, 0).reshape(192, -1).mean(1).max() * 1.05, (name, axis))
+
+    def test_a_brick_that_crosses_the_edge_is_the_same_on_both_sides(self):
+        color = self.make("#ff0000", "#00ff00", "#0000ff", "#000000", variation=0, wear=0, rows=8, size=256)[0]["color"]
+        middles = color[16::32]
+        crossing = middles[:, [0, -1]].max(-1).min(1) > 100         # the other rows have a joint there
+        self.assertEqual(crossing.sum(), 4)
+        np.testing.assert_array_equal(middles[crossing, 0].argmax(1), middles[crossing, -1].argmax(1))
+        self.assertGreater(len(set(middles[crossing, 0].argmax(1))), 1)
+
+    def test_the_colours_of_the_palette_are_kept(self):
+        maps, _ = self.make("#3b8589", "#e8e4da", pattern="tile", variation=0, wear=0, rows=2, gap=0.2)
+        np.testing.assert_allclose(maps["color"][32, 32], (0x3B, 0x85, 0x89), atol=1)
+        joint = maps["color"][62:66].mean((0, 1))
+        np.testing.assert_allclose(joint, (0xE8, 0xE4, 0xDA), atol=12)
+        self.assertGreater(maps["height"][32, 32], maps["height"][64].mean() + 20000)       # the joints lie deeper and are more matt
+        self.assertLess(maps["roughness"][32, 32], maps["roughness"][64].mean() - 100)
+
+    def test_one_colour_gets_darker_joints(self):
+        color = self.make("#808080", pattern="tile", variation=0, wear=0, rows=2, gap=0.2)[0]["color"]
+        self.assertLess(color[62:66].mean(), color[32, 32].mean() - 40)
+
+    def test_the_normals_point_away_from_the_joints(self):
+        settings = {"pattern": "tile", "variation": 0, "wear": 0, "rows": 2, "gap": 0.3}
+        up, down = (self.make(green=green, **settings)[0]["normal"] for green in ("up", "down"))
+        left, right, top, bottom = up[32, 8:14, 0], up[32, 50:56, 0], up[8:14, 32, 1], up[50:56, 32, 1]
+        self.assertLess(left.min(), 120)
+        self.assertGreater(right.max(), 135)
+        self.assertGreater(top.max(), 135)
+        self.assertLess(bottom.min(), 120)
+        np.testing.assert_allclose(up[32, 32], (128, 128, 255), atol=1)
+        np.testing.assert_allclose(up[..., 1] + down[..., 1], 255, atol=1)
+        np.testing.assert_allclose(np.linalg.norm(up / 127.5 - 1, axis=-1), 1, atol=0.02)
+
+    def test_the_relief_tells_its_depth(self):
+        flat, deep = (self.make(strength=strength, rows=4)[1]["height"]["props"]["depth"] for strength in (1, 2))
+        self.assertAlmostEqual(flat, 0.03)
+        self.assertAlmostEqual(deep, 0.06)
+
+    def test_the_seed_decides(self):
+        first, again, other = (self.make(seed=seed)[0] for seed in (7, 7, 1_000_000))
+        for name in first:
+            np.testing.assert_array_equal(first[name], again[name])
+            self.assertGreater(np.abs(first[name] - other[name]).max(), 5, name)
+
+    def test_an_odd_number_of_rows_of_bricks_becomes_even(self):
+        maps, result = self.make(rows=3)
+        self.assertIn("there are 4", result["color"]["props"]["warnings"][0])
+        np.testing.assert_array_equal(maps["color"], self.make(rows=4)[0]["color"])
+        self.assertNotIn("warnings", self.make(rows=3, pattern="tile")[1]["color"]["props"])
+
+    def test_the_limits_of_the_settings_work(self):
+        for pattern in ("brick", "tile", "wood", "plaster"):
+            for settings in ({"rows": 2, "gap": 0, "variation": 0, "wear": 0, "strength": 0.05, "size": 64}, {"rows": 40, "gap": 0.4, "variation": 1, "wear": 1, "strength": 10, "size": 64}):
+                with self.subTest(pattern, **settings):
+                    self.make("#ffffff", "#000000", pattern=pattern, **settings)
+
+    def test_palettes_of_all_kinds_are_read(self):
+        same = [[164, 80, 58], [201, 192, 178]]
+        for text in ({"colors": [{"hex": "#a4503a", "rgb": [1, 2, 3]}, {"rgb": [201, 192, 178]}]}, {"colors": ["#a4503aff", " #C9C0B2 "]},
+                     "GIMP Palette\nName: wall\n#\n164  80  58\tbrick\n201 192 178\n"):
+            self.assertEqual(adapter._read_palette(self.save(text)), same)
+
+    def test_palettes_that_cannot_be_used_are_refused(self):
+        for text, code in (("{", "palette.unreadable"), ([], "palette.unreadable"), ({"colors": [3]}, "palette.unreadable"), ({"colors": ["brickish"]}, "palette.unreadable"),
+                           ({"colors": [{"rgb": [1, 2]}]}, "palette.unreadable"), ({"colors": [{"rgb": [1, 2, 256]}]}, "palette.unreadable"),
+                           ('{"colors": [{"rgb": [1, 2, NaN]}]}', "palette.unreadable"), ({"colors": []}, "palette.empty"), ("GIMP Palette\n", "palette.empty"),
+                           ({"colors": ["#123456"] * 65}, "palette.too-large")):
+            with self.subTest(text), self.assertRaises(adapter.Stop) as stopped:
+                adapter._read_palette(self.save(text))
+            self.assertEqual(stopped.exception.code, code)
+
+    def test_it_answers_by_the_protocol(self):
+        out = tempfile.mkdtemp(dir=self.tmp)
+        reply = adapter._reply(json.dumps({"id": 1, "method": "invoke", "params": {
+            "capability": "material.generate.procedural@1", "inputs": {"palette": {"path": self.save({"colors": ["#a4503a"]})}}, "settings": self.USUAL, "output_dir": out}}))
+        self.assertEqual(list(reply["result"]["outputs"]), ["color", "normal", "height", "roughness"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,104 @@
+/* A square piece of wall, floor or board that repeats without a visible join: everything here comes back after one unit.
+   The settings, in capitals, are written above this text when it is used: PATTERN, ROWS, GAP, VARIATION, WEAR and SEED,
+   RELIEF for height and roughness instead of colour, and COUNT colours in SHADES, the last one for the joints. */
+
+#define BRICK 0
+#define TILE 1
+#define WOOD 2
+#define LAST (COUNT - 1)
+
+/* One number from 0 to 1 for a place that has no neighbours, such as a brick. */
+float chance(float a, float b, float c)
+{
+    return noise("cell", point(a + 0.5, b + 0.5, c + 0.5));
+}
+
+/* Soft noise around 0 that repeats after `across` waves sideways and `up` waves upwards. */
+float waves(float u, float v, float across, float up, int layers, float which)
+{
+    float sum = 0, size = 1, all = 0, a = across, b = up;
+    for (int i = 0; i < layers; i++) {
+        sum += size * pnoise("perlin", point(u * a, v * b, floor(4096 * chance(which, i, 7)) + 0.5), point(a, b, 4096));
+        all += size;
+        size *= 0.5;
+        a *= 2;
+        b *= 2;
+    }
+    return sum / all;
+}
+
+color shade(color shades[COUNT], float where)
+{
+    float at = clamp(where, 0, 1) * (LAST - 1);
+    int low = min((int)at, max(LAST - 2, 0));
+    return LAST > 1 ? mix(shades[low], shades[low + 1], smoothstep(0, 1, at - low)) : shades[0];
+}
+
+shader material(
+    vector Place = 0,
+    output color Out = 0)
+{
+    color shades[COUNT] = SHADES;
+    float s = Place[0], t = Place[1];
+    float seed = SEED * 16.0, rows = ROWS;
+    float height, rough;
+    color paint;
+
+    if (PATTERN > WOOD) {       /* plaster: lumps, trowel marks and pores */
+        float bend = 0.35 / rows * waves(s, t, rows, rows, 3, seed + 1);
+        float lumps = waves(s + bend, t - bend, rows, rows, 6, seed + 2);
+        float marks = 1 - 2 * abs(waves(s - bend, t + bend, rows, rows * 2, 4, seed + 3));
+        float grain = waves(s, t, rows * 24, rows * 24, 2, seed + 4);
+        float pores = smoothstep(0.32, 0.5, waves(s, t, rows * 10, rows * 10, 1, seed + 5)) * WEAR;
+        height = 0.55 + 0.6 * lumps + 0.12 * marks + (0.02 + 0.08 * WEAR) * grain - 0.5 * pores;
+        paint = shade(shades, 0.5 + 1.6 * VARIATION * lumps) * (1 + VARIATION * (0.25 * lumps + 0.15 * grain)) * (1 - 0.4 * pores);
+        rough = 0.85 + 0.15 * grain + 0.1 * pores;
+    } else {
+        /* Which brick, tile or board this is, and where in it. Lengths are in rows. */
+        float columns = PATTERN == TILE ? rows : max(1, floor(rows / (PATTERN == BRICK ? 3 : 6) + 0.5));
+        float y = t * rows, row = mod(floor(y), rows);
+        float x = s * columns + (PATTERN == BRICK ? 0.5 * mod(row, 2) : PATTERN == WOOD ? chance(row, 3, seed) : 0);
+        float column = mod(floor(x), columns), length = rows / columns;
+        float one = chance(row, column, seed + 1), two = chance(row, column, seed + 2), three = chance(row, column, seed + 3);
+        float dx = (0.5 - abs(x - floor(x) - 0.5)) * length, dy = 0.5 - abs(y - floor(y) - 0.5);
+
+        /* How far inside its edge, with rounded corners and, with wear, a crooked and chipped outline. */
+        float corner = PATTERN == BRICK ? 0.08 : 0.03, soft = PATTERN == BRICK ? 0.09 : PATTERN == TILE ? 0.05 : 0.04;
+        float ex = max(GAP / 2 + corner - dx, 0), ey = max(GAP / 2 + corner - dy, 0);
+        float inside = ex > 0 && ey > 0 ? corner - sqrt(ex * ex + ey * ey) : min(dx, dy) - GAP / 2;
+        float ragged = waves(s, t, rows * 3, rows * 3, 4, seed + 4);
+        float chips = max(waves(s, t, rows * 2, rows * 2, 3, seed + 5) - 0.12, 0);
+        inside -= WEAR * (PATTERN == BRICK ? 0.12 * abs(ragged) + 0.5 * chips : 0.03 * abs(ragged) + 0.15 * chips);
+        float body = smoothstep(0, soft, inside);
+
+        float grain = waves(s, t, rows * 16, rows * 16, 3, seed + 6), stains = waves(s, t, max(2, floor(rows / 2)), max(2, floor(rows / 2)), 4, seed + 7);
+        float top, joint = 0.12 + 0.12 * grain;
+        color skin = shades[min((int)(one * LAST), LAST - 1)] * (1 + 0.7 * VARIATION * (two - 0.5));
+        if (PATTERN == BRICK) {
+            float pits = smoothstep(0.25, 0.6, waves(s, t, rows * 7, rows * 7, 2, seed + 8));
+            top = 0.9 - 0.25 * VARIATION * three + (0.04 + 0.16 * WEAR) * grain + 0.25 * WEAR * ragged - 0.35 * WEAR * pits;
+            skin *= (1 + 0.5 * WEAR * stains + 0.35 * grain) * (1 - 0.35 * WEAR * pits);
+            rough = 0.85 + 0.2 * grain;
+        } else if (PATTERN == TILE) {
+            top = 0.95 - 0.08 * VARIATION * three + 0.03 * WEAR * ragged;
+            skin *= 1 + 0.25 * VARIATION * stains;
+            rough = 0.15 + 0.1 * VARIATION * three + 0.5 * WEAR * max(stains + 0.1, 0);
+        } else {
+            /* Growth rings cut lengthwise: long bent lines, closer together on some boards. */
+            float own = floor(1000 * one) + 8 * seed;
+            float bend = waves(s, t, max(1, columns), rows, 3, own + 9);
+            float rings = (y - floor(y)) * (2 + 5 * two) + 5 * bend + 10 * three;
+            float line = rings - floor(rings);
+            line = smoothstep(0, 0.75, line) * (1 - smoothstep(0.85, 1, line));
+            float fibre = waves(s, t, columns * 3, rows * 28, 3, own + 10);
+            float dark = clamp(0.55 * line + 0.7 * fibre, 0, 1);
+            top = 0.95 - 0.1 * VARIATION * three - 0.12 * dark + (0.05 + 0.2 * WEAR) * fibre;
+            skin *= (1 - 0.5 * dark) * (1 + 0.6 * WEAR * stains);
+            rough = 0.5 + 0.2 * dark + 0.25 * WEAR * stains;
+        }
+        height = mix(joint, top, body);
+        paint = mix(shades[LAST] * (1 + 0.5 * grain + 0.4 * WEAR * stains), skin, body);
+        rough = mix(0.92, rough, body);
+    }
+    Out = RELIEF ? color(height, rough, 0) : paint;
+}
