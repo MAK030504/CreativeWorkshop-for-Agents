@@ -11,6 +11,7 @@ PROVIDER, VERSION = "opencv", "4.11.0.86"
 LONG_SIDE = 960        # pictures are looked at this size: small enough to be quick, big enough for far faces
 GAP = 1.0              # seconds a face may vanish (a turned head, a hand) and still be the same face
 REACH = 2.5            # face widths a face may move between two looks
+CANDIDATES = 5000      # possible faces to weigh up before overlaps are removed: each face gives several, a crowd hundreds
 SHORTEST = 3           # sightings; anything seen less often is a mistake or a blink
 
 
@@ -25,7 +26,7 @@ def _detector(size, confidence):
     model = os.path.join(os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files"), "yunet.onnx")
     if not os.path.isfile(model):
         raise ProviderError("provider.missing-model", "the face model is not downloaded yet", "run: bin/cw add opencv")
-    return cv2.FaceDetectorYN.create(model, "", size, confidence, 0.3, 200)
+    return cv2.FaceDetectorYN.create(model, "", size, confidence, 0.3, CANDIDATES)
 
 
 def look(path, rate, confidence):
@@ -243,7 +244,23 @@ def brighten_faces(path, settings, out_dir):
                             "check the settings with: bin/cw describe image.adjust.brighten-faces") from exc
 
 
+def detect_faces(path, settings, out_dir):
+    if os.path.dirname(__file__) not in sys.path:
+        sys.path.insert(0, os.path.dirname(__file__))
+    import faces
+    import photos
+    import portrait
+    try:
+        return {"faces": faces.report(path, settings, out_dir, _detector)}
+    except photos.Unreadable as exc:
+        raise ProviderError("input.unreadable", str(exc), "check the path and the file") from exc
+    except portrait.Unsuitable as exc:
+        raise ProviderError("input.unsuitable", str(exc),
+                            "save the photo as an 8-bit or 16-bit PNG, JPEG or TIFF first") from exc
+
+
 HANDLERS = {"image.adjust.brighten-faces": ("image", brighten_faces),
+            "image.analyze.detect-faces": ("image", detect_faces),
             "image.composite.merge-exposures": ("image", merge_exposures),
             "image.composite.panorama": ("image", stitch_panorama),
             "video.analyze.global-motion": ("video", global_motion_report),
