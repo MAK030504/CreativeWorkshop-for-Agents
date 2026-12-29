@@ -1,0 +1,4 @@
+# On Linux with an Intel or AMD processor, the plain package carries 400 MB of GPU code that nothing here uses.
+open3d-cpu==0.20.0; sys_platform == "linux" and platform_machine == "x86_64"
+open3d==0.20.0; sys_platform != "linux" or platform_machine != "x86_64"
+numpy==2.6.0

@@ -48,6 +48,11 @@ types:
     home: 3d
     interchange: [glb, obj]
     extensions: [glb, gltf, obj, stl, ply, "off", 3mf, dae]
+  PointCloud:
+    home: 3d              # a 3D scan: loose points, with no surface between them
+    interchange: [ply]
+    extensions: [pcd, xyz, pts]
+    ply_without_faces: true             # only inspect PLY for inputs expecting PointCloud
   Palette:
     home: color
     interchange: [json]

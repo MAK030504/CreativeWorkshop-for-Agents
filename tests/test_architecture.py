@@ -257,6 +257,32 @@ class Pyramid(unittest.TestCase):
                     f.write(text)
                 self.assertEqual(registry.type_for_file(path, "Animation"), "Data")
 
+    def test_a_scan_is_told_apart_from_other_ply_files(self):
+        registry, pipeline = self.s["registry"], self.s["pipeline"]
+        scan = os.path.join(ROOT, "conformance", "fixtures", "pointcloud", "ring.ply")
+        self.assertEqual(registry.type_for_file(scan), "Mesh")          # as before, unless an input asks for a scan
+        self.assertEqual(registry.type_for_file(scan, "Mesh"), "Mesh")
+        self.assertEqual(registry.type_for_file(scan, "PointCloud"), "PointCloud")
+        self.assertEqual(registry.type_for_file("scan.PCD"), "PointCloud")
+        self.assertEqual(registry.type_for_file("yet-to-be-written.ply", "PointCloud"), "Mesh")
+        self.assertEqual(pipeline.plan("3d.pointcloud.reconstruct-surface", [scan])["input"], "PointCloud")
+        head = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\n"
+        cases = {head + "end_header\n": "PointCloud",
+                 (head + "end_header\n").replace("\n", "\r\n"): "PointCloud",
+                 head + "element face 0\nproperty list uchar int vertex_indices\nend_header\n": "PointCloud",
+                 head + "element face 1\nproperty list uchar int vertex_indices\nend_header\n": "Mesh",
+                 head + "element tristrips 1\nproperty list int int vertex_indices\nend_header\n": "Mesh",
+                 head.replace("vertex 3", "vertex 0") + "end_header\n": "Mesh",
+                 head.replace("vertex 3", "vertex many") + "end_header\n": "Mesh",
+                 head: "Mesh", "": "Mesh", "not a ply\nend_header\n": "Mesh"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "case.PLY")
+            for text, kind in cases.items():
+                with self.subTest(text), open(path, "w", encoding="ascii", newline="") as f:
+                    f.write(text)
+                    f.flush()
+                    self.assertEqual(registry.type_for_file(path, "PointCloud"), kind)
+
     def test_nested_recipes_flatten_into_one_plan(self):
         steps = self.s["pipeline"].compile(self.s["pipeline"].load(os.path.join(ROOT, "recipes/image/social/retro-avatar.yaml")))
         self.assertEqual(len(steps), 6)

@@ -88,6 +88,9 @@ class Registry:
         required = self.types.get(expected, {}).get("json_keys")
         if ext == "json" and required and _json_keys(path).issuperset(required):
             return expected
+        # PLY is a Mesh unless an input opts into scans and the file really holds points alone.
+        if ext == "ply" and self.types.get(expected, {}).get("ply_without_faces") and _ply_points_only(path):
+            return expected
         for name, spec in self.types.items():
             if ext in spec.get("extensions", []):
                 return name
@@ -400,6 +403,25 @@ def _json_keys(path):
     except (OSError, ValueError, RecursionError):
         return set()
     return set(content) if isinstance(content, dict) else set()
+
+
+def _ply_points_only(path):
+    """Whether a PLY header declares points and no faces, strips or edges. The points themselves are not read."""
+    counts = {}
+    try:
+        with open(path, "rb") as f:
+            if f.readline(16).strip() != b"ply":
+                return False
+            for _ in range(1000):               # a header has no length limit of its own
+                words = f.readline(4096).split()
+                if words[:1] == [b"end_header"]:
+                    return counts.get(b"vertex", 0) > 0 and not any(
+                        counts.get(kind) for kind in (b"face", b"tristrips", b"edge"))
+                if words[:1] == [b"element"] and len(words) == 3:
+                    counts[words[1]] = int(words[2])
+    except (OSError, ValueError):
+        pass
+    return False
 
 
 def _load(path):

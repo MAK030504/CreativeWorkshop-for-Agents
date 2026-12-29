@@ -1,0 +1,12 @@
+capability: 3d.pointcloud.reconstruct-surface
+version: 1.0.0
+summary: Turn a 3D scan made of loose points into a solid 3D model with a surface, keeping the colours of the points.
+inputs:
+  cloud: { type: PointCloud, primary: true }
+outputs:
+  mesh: { type: Mesh, primary: true }
+settings:
+  detail: { type: integer, minimum: 5, maximum: 11, default: 8, description: "how fine the surface is: each step up doubles the detail and takes longer" }
+  fill_gaps: { type: boolean, default: false, description: "also build a surface where the scan has no points, for a closed model" }
+  format: { type: string, enum: [glb, obj, stl, ply], default: glb, description: "output 3D mesh format" }
+deterministic: true
