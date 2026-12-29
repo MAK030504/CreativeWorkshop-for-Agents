@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -112,6 +113,137 @@ class GltfpackTests(Base):
     def test_broken_model_errors(self):
         response = self.invoke("3d.format.optimize", {"mesh": self.path("bad.glb", "not a model")})
         self.assertIn("error", response)
+
+
+def png(width, height):
+    rows = b"".join(b"\0" + b"".join(bytes([x * 7 % 256, y * 5 % 256, x ^ y, x * 255 // width])
+                                     for x in range(width)) for y in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+class TextureTests(Base):
+    def card(self, image=None, targets=None, **top):
+        """A square with one texture, a spare set of texture coordinates and extra data on its node."""
+        parts = [struct.pack("<12f", 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0), struct.pack("<8f", 0, 1, 1, 1, 1, 0, 0, 0),
+                 struct.pack("<6H", 0, 1, 2, 0, 2, 3), struct.pack("<16f", *[1, 0, 0, 1] * 4),
+                 struct.pack("<12f", *[0, 0, 1] * 4), png(200, 100) if image is None else image]
+        views, data = [], b""
+        for part in parts:
+            views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(part)})
+            data += part + b"\0" * (-len(part) % 4)
+        part = {"attributes": {"POSITION": 0, "TEXCOORD_0": 1, "TEXCOORD_1": 1, "NORMAL": 4, "TANGENT": 3},
+                "indices": 2, "material": 0}
+        if targets:
+            part["targets"] = targets
+        doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+               "nodes": [{"name": "Card", "mesh": 0, "extras": {"price": 5}}],
+               "materials": [{"name": "Paint", "alphaMode": "BLEND",
+                              "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+               "meshes": [{"primitives": [part]}],
+               "textures": [{"source": 0}], "images": [{"bufferView": 5, "mimeType": "image/png"}],
+               "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
+                              "min": [0, 0, 0], "max": [1, 1, 0]},
+                             {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
+                             {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"},
+                             {"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC4"},
+                             {"bufferView": 4, "componentType": 5126, "count": 4, "type": "VEC3"}],
+               "bufferViews": views, "buffers": [{"byteLength": len(data)}], **top}
+        text = json.dumps(doc).encode()
+        text += b" " * (-len(text) % 4)
+        path = self.path("card.glb")
+        with open(path, "wb") as f:
+            f.write(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON") + text
+                    + struct.pack("<I4s", len(data), b"BIN\0") + data)
+        return path
+
+    def compress(self, source, **settings):
+        reply = self.invoke("3d.texture.compress", {"mesh": source}, settings)
+        self.assertIn("result", reply, reply)
+        mesh = reply["result"]["outputs"]["mesh"]
+        with open(mesh["path"], "rb") as f:
+            length = struct.unpack("<12xI4x", f.read(20))[0]
+            model, data = json.loads(f.read(length)), f.read()[8:]
+        view = model["bufferViews"][model["images"][0]["bufferView"]]
+        start = view.get("byteOffset", 0)
+        return mesh, model, data[start:start + view["byteLength"]]
+
+    def message(self, source, **settings):
+        return self.invoke("3d.texture.compress", {"mesh": source}, settings)["error"]["message"]
+
+    def test_textures_shrink_and_the_model_stays(self):
+        source = self.card()
+        for fmt, extension in [("webp", "EXT_texture_webp"), ("ktx2", "KHR_texture_basisu"),
+                               ("ktx2-detailed", "KHR_texture_basisu")]:
+            with self.subTest(format=fmt):
+                mesh, model, image = self.compress(source, format=fmt)
+                self.assertEqual(model["images"][0]["mimeType"], "image/" + fmt.split("-")[0])
+                self.assertIn(extension, model["extensionsRequired"])
+                self.assertEqual(image[:4], b"RIFF" if fmt == "webp" else b"\xabKTX")
+                self.assertEqual(mesh["props"]["texture_bytes"], len(image))
+                self.assertEqual(mesh["props"]["source_texture_bytes"], len(png(200, 100)))
+                self.assertLess(len(image), len(png(200, 100)))
+                node = model["nodes"][0]
+                self.assertEqual((node["name"], node["extras"]), ("Card", {"price": 5}))
+                self.assertEqual((model["materials"][0]["name"], model["materials"][0]["alphaMode"]), ("Paint", "BLEND"))
+                attributes = model["meshes"][0]["primitives"][0]["attributes"]
+                self.assertEqual(set(attributes), {"POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "TEXCOORD_1"})
+                for index in attributes.values():
+                    self.assertEqual((model["accessors"][index]["componentType"], model["accessors"][index]["count"]),
+                                     (5126, 4))
+
+    def ktx2_size(self, source, **settings):
+        return struct.unpack("<2I", self.compress(source, format="ktx2", **settings)[2][20:28])
+
+    def test_max_size_only_makes_textures_smaller(self):
+        source = self.card()
+        self.assertEqual(self.ktx2_size(source, max_size=100), (100, 52))
+        self.assertEqual(self.ktx2_size(source, max_size=1024), (200, 100))
+        self.assertEqual(self.ktx2_size(source), (200, 100))
+
+    def test_quality_changes_the_size(self):
+        source = self.card()
+        for fmt in ("webp", "ktx2"):
+            low, high = [len(self.compress(source, format=fmt, quality=q)[2]) for q in (1, 100)]
+            self.assertLess(low, high, fmt)
+
+    def test_embedded_gltf(self):
+        image = "data:image/png;base64," + base64.b64encode(png(64, 64)).decode()
+        with open(self.card(), "rb") as f:
+            length = struct.unpack("<12xI4x", f.read(20))[0]
+            model, data = json.loads(f.read(length)), f.read()[8:]
+        model["images"] = [{"uri": image}]
+        model["buffers"][0]["uri"] = "data:application/octet-stream;base64," + base64.b64encode(data).decode()
+        source = self.path("card.gltf", json.dumps(model))
+        mesh, model, _ = self.compress(source)
+        self.assertEqual(model["images"][0]["mimeType"], "image/webp")
+        self.assertEqual(mesh["props"]["source_texture_bytes"], len(png(64, 64)))
+
+    def test_morphed_tangents_stay_valid(self):
+        _, model, _ = self.compress(self.card(targets=[{"POSITION": 4, "TANGENT": 4}]))
+        for target in model["meshes"][0]["primitives"][0]["targets"]:
+            for index in target.values():
+                self.assertEqual(model["accessors"][index]["type"], "VEC3")
+
+    def test_shape_compression_keeps_the_new_textures(self):
+        mesh, _, image = self.compress(self.card())
+        reply = self.invoke("3d.format.compress", {"mesh": mesh["path"]})
+        with open(reply["result"]["outputs"]["mesh"]["path"], "rb") as f:
+            self.assertIn(image, f.read())
+
+    def test_nothing_is_lost_silently(self):
+        self.assertIn("unable to encode", self.message(self.card(b"\x89PNG\r\n\x1a\nbroken")))
+        avatar = {"extensions": {"VRMC_vrm": {}}, "extensionsUsed": ["VRMC_vrm"]}
+        self.assertIn("VRMC_vrm", self.message(self.card(**avatar)))
+
+    def test_models_that_cannot_get_smaller_explain_why(self):
+        self.assertIn("already small", self.message(self.card(png(1, 1))))
+        self.assertIn("already has", self.message(self.compress(self.card())[0]["path"], max_size=16))
+        self.assertIn("no textures", self.message(self.card(images=[], textures=[], materials=[{}])))
+        self.assertIn("GLB", self.message(self.path("a.obj", "v 0 0 0\n")))
 
 
 if __name__ == "__main__":
