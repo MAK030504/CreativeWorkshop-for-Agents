@@ -1,4 +1,4 @@
-"""Transformers provider: CPU relative-depth estimation with Depth Anything V2 Small."""
+"""Transformers provider: CPU relative depth with Depth Anything V2 Small and captions with Florence-2 base."""
 import json
 import os
 import sys
@@ -13,10 +13,20 @@ MODEL_FILES = "depth-anything-v2-small"
 _PROCESSOR = None
 _MODEL = None
 
+CAPTION = "image.analyze.caption@1"
+CAPTION_FILES = "florence-2-base"
+# What Florence-2 is asked for at each length.
+CAPTION_TASKS = {
+    "sentence": "<CAPTION>",
+    "short": "<DETAILED_CAPTION>",
+    "paragraph": "<MORE_DETAILED_CAPTION>",
+}
+_CAPTIONER = None
 
-def _model_dir():
+
+def _model_dir(name=MODEL_FILES):
     files_dir = os.environ.get("CW_FILES_DIR") or os.path.join(sys.prefix, "files")
-    return os.path.join(files_dir, MODEL_FILES)
+    return os.path.join(files_dir, name)
 
 
 def _ensure_windows_username():
@@ -118,8 +128,84 @@ def _estimate(image):
     return _normalise_depth(processed[0]["predicted_depth"])
 
 
+def _load_captioner():
+    """Load the pinned caption model once, strictly from the runtime-installed local files."""
+    global _CAPTIONER
+
+    if _CAPTIONER is None:
+        _ensure_windows_username()
+        import torch
+
+        from transformers import AutoProcessor, Florence2ForConditionalGeneration
+
+        model_dir = _model_dir(CAPTION_FILES)
+        if not os.path.isfile(os.path.join(model_dir, "model.safetensors")):
+            raise FileNotFoundError(
+                f"Florence-2 weights were not found in {model_dir}; "
+                "run `bin/cw add transformers` while connected to the internet"
+            )
+
+        processor = AutoProcessor.from_pretrained(model_dir, local_files_only=True)
+        # The weights are stored in half precision, which many CPUs run slowly or not at all.
+        model = Florence2ForConditionalGeneration.from_pretrained(
+            model_dir, local_files_only=True, use_safetensors=True, dtype=torch.float32
+        )
+        model.to("cpu")
+        model.eval()
+        _CAPTIONER = processor, model
+
+    return _CAPTIONER
+
+
+def _visible_rgb(image):
+    """The picture as a person sees it: upright, 8-bit, transparent areas on white."""
+    image = ImageOps.exif_transpose(image)
+    if image.mode.startswith("I;16"):
+        # Pillow clips 16-bit grey instead of scaling it, which turns the picture white.
+        image = Image.fromarray((np.asarray(image) // 257).astype(np.uint8))
+    if image.has_transparency_data:
+        image = image.convert("RGBA")
+        white = Image.new("RGBA", image.size, (255, 255, 255, 255))
+        image = Image.alpha_composite(white, image)
+    return image.convert("RGB")
+
+
+def _write_caption(image, length):
+    processor, model = _load_captioner()
+    import torch
+
+    inputs = processor(text=CAPTION_TASKS[length], images=image, return_tensors="pt")
+    with torch.inference_mode():
+        tokens = model.generate(**inputs, max_new_tokens=512, num_beams=3, do_sample=False)
+    text = processor.batch_decode(tokens, skip_special_tokens=True)[0]
+    # Longer answers open with "The image shows", which says nothing in a caption.
+    text = " ".join(text.split()).removeprefix("The image shows ")
+    if not text:
+        raise ValueError("no caption could be written for this picture")
+    return text[0].upper() + text[1:]
+
+
+def caption(params):
+    with Image.open(params["inputs"]["image"]["path"]) as opened:
+        image = _visible_rgb(opened)
+    length = params["settings"]["length"]
+    text = _write_caption(image, length)
+
+    os.makedirs(params["output_dir"], exist_ok=True)
+    output = os.path.join(params["output_dir"], "caption.txt")
+    with open(output, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text + "\n")
+    return {"outputs": {"caption": {
+        "path": output,
+        "format": "txt",
+        "props": {"language": "en", "words": len(text.split())},
+    }}}
+
+
 def invoke(params):
     capability = params["capability"]
+    if capability == CAPTION:
+        return caption(params)
     if capability != CAPABILITY:
         raise LookupError(f"{PROVIDER} does not implement {capability}")
 
@@ -157,7 +243,7 @@ def main():
             method = request.get("method")
             if method == "describe":
                 result = {"provider": PROVIDER, "upstream_version": UPSTREAM_VERSION,
-                          "bindings": [CAPABILITY]}
+                          "bindings": [CAPTION, CAPABILITY]}
             elif method == "invoke":
                 result = invoke(request.get("params") or {})
             elif method == "shutdown":

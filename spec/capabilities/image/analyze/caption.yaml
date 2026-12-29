@@ -1,0 +1,10 @@
+capability: image.analyze.caption
+version: 1.0.0
+summary: Write a caption that describes a picture in English, for alt text or a photo library. Read it before you publish it, because details can be wrong.
+inputs:
+  image: { type: Image, primary: true }
+outputs:
+  caption: { type: Text, primary: true }
+settings:
+  length: { type: string, enum: [sentence, short, paragraph], default: sentence, description: "sentence names the main subject, short adds the setting in a sentence or two, paragraph describes the picture in detail" }
+deterministic: true

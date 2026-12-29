@@ -14,6 +14,9 @@ from compose import compose  # noqa: E402
 FIRST = {
     "resize image": "image.geometry.resize",
     "resize a photo": "image.geometry.resize",
+    "write a caption for a photo": "image.analyze.caption",
+    "describe a picture": "image.analyze.caption",
+    "alt text": "image.analyze.caption",
     "brighten a dark photo": "image.enhance.low-light",
     "photo too dark": "image.enhance.low-light",
     "convert nef to png": "image.format.develop-raw",

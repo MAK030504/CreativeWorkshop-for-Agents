@@ -144,5 +144,103 @@ class TestDepthAdapter(unittest.TestCase):
             self._invoke(capability="image.analyze.text@1")
 
 
+class FakeCaptionModel:
+    def __init__(self):
+        self.seen = None
+
+    def generate(self, **kwargs):
+        self.seen = kwargs
+        return [[0]]
+
+
+class FakeCaptionProcessor:
+    def __init__(self, text):
+        self.text = text
+        self.task = self.image = None
+
+    def __call__(self, *, text, images, return_tensors):
+        assert return_tensors == "pt"
+        self.task, self.image = text, images
+        return {}
+
+    def batch_decode(self, _tokens, *, skip_special_tokens):
+        assert skip_special_tokens
+        return [self.text]
+
+
+class TestCaptionAdapter(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def caption(self, image, text="a red square", length="sentence", **save):
+        path = os.path.join(self.tmp.name, "input.png")
+        image.save(path, format="PNG", **save)
+        processor = FakeCaptionProcessor(text)
+        with mock.patch.dict(sys.modules, {"torch": FakeTorch()}), \
+                mock.patch.object(adapter, "_load_captioner", return_value=(processor, FakeCaptionModel())):
+            result = adapter.invoke({
+                "capability": adapter.CAPTION,
+                "inputs": {"image": {"path": path, "format": "png"}},
+                "settings": {"length": length},
+                "output_dir": self.tmp.name,
+            })
+        item = result["outputs"]["caption"]
+        with open(item["path"], encoding="utf-8") as f:
+            return f.read(), item, processor
+
+    def test_writes_one_tidy_line(self):
+        written, item, _ = self.caption(Image.new("RGB", (8, 8)), text=" a red  square\n\non white. ")
+        self.assertEqual(written, "A red square on white.\n")
+        self.assertEqual(item["format"], "txt")
+        self.assertEqual(item["props"], {"language": "en", "words": 5})
+
+    def test_leaves_out_the_image_shows(self):
+        written = self.caption(Image.new("RGB", (8, 8)), text="The image shows a cat. The image shows a dog.")[0]
+        self.assertEqual(written, "A cat. The image shows a dog.\n")
+
+    def test_each_length_asks_for_a_different_caption(self):
+        tasks = [self.caption(Image.new("RGB", (8, 8)), length=length)[2].task
+                 for length in ("sentence", "short", "paragraph")]
+        self.assertEqual(tasks, ["<CAPTION>", "<DETAILED_CAPTION>", "<MORE_DETAILED_CAPTION>"])
+
+    def test_transparent_areas_are_seen_as_white(self):
+        see_through = self.caption(Image.new("RGBA", (8, 8), (0, 0, 0, 0)))[2].image
+        self.assertEqual((see_through.mode, see_through.getpixel((4, 4))), ("RGB", (255, 255, 255)))
+
+        palette = Image.new("P", (8, 8), 0)
+        palette.putpalette([0, 0, 0, 200, 0, 0])
+        seen = self.caption(palette, transparency=0)[2].image
+        self.assertEqual(seen.getpixel((4, 4)), (255, 255, 255))
+
+    def test_sixteen_bit_grey_keeps_its_tones(self):
+        grey = Image.fromarray(np.full((8, 8), 32896, dtype=np.uint16))
+        self.assertEqual(self.caption(grey)[2].image.getpixel((4, 4)), (128, 128, 128))
+
+    def test_turned_photo_is_seen_upright(self):
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        self.assertEqual(self.caption(Image.new("RGB", (80, 40)), exif=exif)[2].image.size, (40, 80))
+
+    def test_empty_caption_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "no caption"):
+            self.caption(Image.new("RGB", (8, 8)), text="  ")
+
+    def test_missing_weights_say_how_to_get_them(self):
+        fake = mock.Mock()
+        with mock.patch.dict(sys.modules, {"torch": FakeTorch(), "transformers": fake}), \
+                mock.patch.dict(os.environ, {"CW_FILES_DIR": self.tmp.name}), \
+                self.assertRaisesRegex(FileNotFoundError, "cw add transformers"):
+            adapter._load_captioner()
+
+    @unittest.skipUnless(os.path.isfile(os.path.join(adapter._model_dir(adapter.CAPTION_FILES), "model.safetensors")),
+                         "the caption model is not installed")
+    def test_real_model_reads_the_picture(self):
+        path = os.path.join(HERE, "..", "..", "..", "conformance", "fixtures", "image", "text-sample.png")
+        with Image.open(path) as opened:
+            text = adapter._write_caption(adapter._visible_rgb(opened), "sentence")
+        self.assertIn("workshop", text.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
