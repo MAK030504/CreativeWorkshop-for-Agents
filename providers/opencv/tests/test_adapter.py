@@ -898,7 +898,7 @@ class MergeExposures(unittest.TestCase):
 
 
 class DetectFaces(unittest.TestCase):
-    """Photos built from the CC0 face fixture: one face, a crowd, a close-up, a turned photo, a cutout and no face."""
+    """Photos built from the public-domain face fixture: one face, a crowd, a close-up, a turned photo, a cutout and no face."""
 
     @classmethod
     def setUpClass(cls):
