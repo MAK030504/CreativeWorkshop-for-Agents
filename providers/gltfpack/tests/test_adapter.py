@@ -246,5 +246,54 @@ class TextureTests(Base):
         self.assertIn("GLB", self.message(self.path("a.obj", "v 0 0 0\n")))
 
 
+class PictureTests(Base):
+    def picture(self, data, name="wall.png"):
+        path = self.path(name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def compress(self, source, **settings):
+        reply = self.invoke("material.texture.compress", {"image": source}, settings)
+        self.assertIn("result", reply, reply)
+        image = reply["result"]["outputs"]["image"]
+        with open(image["path"], "rb") as f:
+            data = f.read()
+        self.assertEqual((data[:12], image["format"]), (b"\xabKTX 20\xbb\r\n\x1a\n", "ktx2"))
+        self.assertEqual((image["props"]["bytes"], struct.unpack_from("<2I", data, 20)),
+                         (len(data), (image["props"]["width"], image["props"]["height"])))
+        return data
+
+    def message(self, source):
+        return self.invoke("material.texture.compress", {"image": source})["error"]["message"]
+
+    def test_each_kind_gets_its_colour_space(self):
+        source = self.picture(png(200, 100))
+        for kind, transfer in [("color", 2), ("normal", 1), ("data", 1)]:   # KHR_DF_TRANSFER_SRGB, _LINEAR
+            for detailed, model in [(False, 163), (True, 166)]:              # KHR_DF_MODEL_ETC1S, _UASTC
+                with self.subTest(kind=kind, detailed=detailed):
+                    data = self.compress(source, kind=kind, detailed=detailed)
+                    descriptor = struct.unpack_from("<I", data, 48)[0]
+                    self.assertEqual((data[descriptor + 12], data[descriptor + 14]), (model, transfer))
+                    self.assertEqual(struct.unpack_from("<2I", data, 20), (200, 100))
+                    self.assertEqual(struct.unpack_from("<I", data, 40)[0], 8)      # smaller copies down to 1 pixel
+                    self.assertLess(len(data), len(png(200, 100)))
+
+    def test_size_and_quality(self):
+        source = self.picture(png(200, 100))
+        self.assertEqual(struct.unpack_from("<2I", self.compress(source, max_size=100), 20), (100, 52))
+        self.assertLess(len(self.compress(source, quality=1)), len(self.compress(source, quality=100)))
+        self.assertEqual(self.compress(source, detailed=True), self.compress(source, detailed=True))
+
+    def test_pictures_that_would_go_wrong_explain_why(self):
+        for order, mark in [("<", b"II*\0"), (">", b"MM\0*")]:
+            exif = b"Exif\0\0" + mark + struct.pack(order + "IHHHIHHI", 8, 1, 0x0112, 3, 1, 6, 0, 0)
+            photo = b"\xff\xd8\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + b"\xff\xda"
+            self.assertIn("auto-orient", self.message(self.picture(photo, "photo.jpg")))
+        self.assertIn("image.format.convert", self.message(self.picture(b"RIFF0000WEBP", "wall.webp")))
+        self.assertIn("unable to encode", self.message(self.picture(b"\x89PNG\r\n\x1a\nbroken")))
+        self.assertIn("unable to encode", self.message(self.picture(b"\xff\xd8\xff", "cut.jpg")))
+
+
 if __name__ == "__main__":
     unittest.main()
