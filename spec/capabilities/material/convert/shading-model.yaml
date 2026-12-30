@@ -1,0 +1,10 @@
+capability: material.convert.shading-model
+version: 1.0.0
+summary: Move a 3D material to another shading model, such as Standard Surface to glTF PBR, OpenPBR or USD Preview Surface.
+inputs:
+  material: { type: Material, primary: true, description: "an .mtlx file; every material in it is converted" }
+outputs:
+  material: { type: Material, primary: true, description: "the same materials in the new shading model. It links to the same texture pictures, so keep it in the folder of the original" }
+settings:
+  model: { type: string, enum: [gltf-pbr, openpbr, usd-preview-surface, standard-surface], default: gltf-pbr, description: "gltf-pbr for web and games, openpbr for new film and design tools, usd-preview-surface for USD previews and AR, standard-surface for Arnold and other renderers. A gltf-pbr or usd-preview-surface material holds too little to be turned into another model" }
+deterministic: true

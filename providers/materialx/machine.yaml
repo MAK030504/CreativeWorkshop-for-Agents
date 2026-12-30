@@ -1,0 +1,28 @@
+machine: materialx
+kind: provider
+implements: provider-protocol@1
+summary: MaterialX, the open standard for describing 3D materials, with its own translations between shading models.
+
+upstream:
+  repo: https://github.com/AcademySoftwareFoundation/MaterialX
+  package: pypi:materialx
+  version: "1.39.6"
+  license: Apache-2.0
+  forms: [library]
+integration: library
+
+runtime:
+  type: venv
+  python: "3.12"
+  requirements: requirements.txt
+  network: none
+entry: src/adapter.py
+fusable: false
+
+bindings:
+  - material.convert.shading-model@1
+
+version: 0.1.0
+status: experimental
+license: Apache-2.0
+maintainers: []

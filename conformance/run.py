@@ -29,6 +29,7 @@ FIXTURES = {
     "Document": os.path.join(ROOT, "conformance", "fixtures", "document", "sample.pdf"),
     "Font": os.path.join(ROOT, "conformance", "fixtures", "font", "sample.ttf"),
     "Mesh": os.path.join(ROOT, "conformance", "fixtures", "mesh", "cube.obj"),
+    "Material": os.path.join(ROOT, "conformance", "fixtures", "material", "sample.mtlx"),
     "Data": os.path.join(ROOT, "conformance", "fixtures", "data", "sample.json"),
     "Palette": os.path.join(ROOT, "conformance", "fixtures", "palette", "sample.palette"),
     "ColorProfile": os.path.join(ROOT, "conformance", "fixtures", "color", "sample.icc"),

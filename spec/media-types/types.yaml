@@ -48,6 +48,10 @@ types:
     home: 3d
     interchange: [glb, obj]
     extensions: [glb, gltf, obj, stl, ply, "off", 3mf, dae]
+  Material:
+    home: material        # how a 3D surface looks; the file links to its texture pictures and does not hold them
+    interchange: [mtlx]
+    extensions: [mtlx]
   Palette:
     home: color
     interchange: [json]

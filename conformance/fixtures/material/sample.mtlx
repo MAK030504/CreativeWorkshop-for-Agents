@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <standard_surface name="SR_gold" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.944, 0.776, 0.373" />
+    <input name="metalness" type="float" value="1" />
+    <input name="specular_roughness" type="float" value="0.2" />
+  </standard_surface>
+  <surfacematerial name="Gold" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_gold" />
+  </surfacematerial>
+  <standard_surface name="SR_paint" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.6, 0.05, 0.04" />
+    <input name="specular_roughness" type="float" value="0.4" />
+    <input name="coat" type="float" value="0.5" />
+  </standard_surface>
+  <surfacematerial name="CarPaint" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_paint" />
+  </surfacematerial>
+</materialx>
