@@ -1,6 +1,6 @@
 capability: image.restore.colorize
 version: 1.0.0
-summary: Colorize a black and white photo (colourise), adding natural color to an old, gray or sepia picture with an AI model.
+summary: Colorize a black and white photo (colourise). An AI model gives an old, gray or sepia picture natural colours.
 inputs:
   image: { type: Image, primary: true }
 outputs:
