@@ -88,9 +88,18 @@ class Executor:
         raise exc
 
     def close(self):
-        for session in self.sessions.values():
-            session.close()
-        self.sessions.clear()
+        first_error = None
+        try:
+            for session in list(self.sessions.values()):
+                try:
+                    session.close()
+                except Exception as exc:
+                    if first_error is None:
+                        first_error = exc
+        finally:
+            self.sessions.clear()
+        if first_error is not None:
+            raise first_error
 
     def _session(self, impl):
         if impl["machine"] not in self.sessions:
