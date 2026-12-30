@@ -78,13 +78,15 @@ def _box(left, top, right, bottom, size):
 def find_faces(picture, confidence):
     """[(x, y, width, height, score)], each face once."""
     import cv2
+    import numpy as np
     height, width = picture.shape[:2]
-    longest, model = max(height, width), _model("yunet.onnx")
+    longest = max(height, width)
+    model = np.fromfile(_model("yunet.onnx"), np.uint8)     # OpenCV cannot open some Windows paths either
     boxes, scores = [], []
     for side in dict.fromkeys([look for look in LOOKS if look < longest] + [min(longest, LOOKS[-1])]):
         small = (max(1, round(width * side / longest)), max(1, round(height * side / longest)))
         look = cv2.cvtColor(cv2.resize(picture, small, interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2BGR)
-        found = cv2.FaceDetectorYN.create(model, "", small, confidence, 0.3, 5000).detect(look)[1]
+        found = cv2.FaceDetectorYN.create("onnx", model, np.empty(0, np.uint8), small, confidence, 0.3, 5000).detect(look)[1]
         for face in () if found is None else found:
             x, y, w, h = (float(v) for v in face[:4])
             boxes.append((x * width / small[0], y * height / small[1], w * width / small[0], h * height / small[1]))
