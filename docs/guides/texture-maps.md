@@ -40,3 +40,5 @@ bin/cw run material.convert.ktx2 bricks-maps/occlusion.png --kind data -o occlus
 ```
 
 Say what the texture holds with `kind`. Data stored as a colour gives wrong lighting. Each side is rounded to a multiple of four pixels. The file includes smaller copies (mipmaps) for viewing from a distance. The engine or viewer must support KTX2 with Basis Universal.
+
+No photo at hand? [Draw a texture](make-a-texture.md) from a few colours.
