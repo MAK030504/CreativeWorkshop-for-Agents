@@ -22,7 +22,12 @@ def _eight_bit(image):
     """A gray picture of 16 or 32 bits with 8, as it looks. Pillow's own convert() clips the samples instead."""
     levels = np.asarray(image)
     if image.mode.startswith("I;16"):
-        return Image.fromarray((levels >> 8).astype(np.uint8))
+        gray = Image.fromarray((levels >> 8).astype(np.uint8))
+        # A PNG transparency key names an exact 16-bit sample. Nearby shades can share its high byte.
+        if "transparency" in image.info:
+            opaque = levels != image.info["transparency"]
+            gray.putalpha(Image.fromarray(opaque.astype(np.uint8) * 255))
+        return gray
     # The same limits as the other picture tools: whole numbers are 16-bit grays, and decimals go a little past black and white.
     low, high, white = (0, 65535, 65535) if image.mode == "I" else (-0.125, 2.0, 1)
     if not (levels.min() >= low and levels.max() <= high):          # also when some are not numbers

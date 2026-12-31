@@ -70,6 +70,15 @@ class VisuallyLosslessTests(unittest.TestCase):
                 reply = self.call(self.save(Image.new(mode, (40, 40), value), "odd.tif"))
                 self.assertIn("what is black", reply["error"]["message"])
 
+    def test_transparent_gray_is_matched_before_reducing_to_eight_bits(self):
+        levels = np.zeros((160, 240), dtype=np.uint16)
+        levels[40:120, 60:180] = 1
+        path = self.save(Image.fromarray(levels), "key.png", transparency=0)
+        with Image.open(self.image(path, format="webp")["path"]) as im:
+            alpha = im.convert("RGBA").getchannel("A")
+            self.assertEqual(alpha.getpixel((0, 0)), 0)
+            self.assertEqual(alpha.getpixel((120, 80)), 255)
+
     def test_a_lower_match_makes_a_smaller_file(self):
         sizes = [self.image(self.path, match=match)["props"]["bytes"] for match in (60, 75, 90)]
         self.assertEqual(sizes, sorted(sizes))
