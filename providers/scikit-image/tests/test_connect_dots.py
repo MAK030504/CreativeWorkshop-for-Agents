@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
@@ -19,8 +20,8 @@ class ConnectDots(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
 
-    def run_on(self, picture, **settings):
-        path = os.path.join(self.dir, "in.png")
+    def run_on(self, picture, name="in.png", **settings):
+        path = os.path.join(self.dir, name)
         picture.save(path)
         out = connect_dots.make(path, settings, self.dir)["archive"]["path"]
         with zipfile.ZipFile(out) as z:
@@ -38,6 +39,16 @@ class ConnectDots(unittest.TestCase):
         self.assertTrue(files["puzzle.pdf"].startswith(b"%PDF"))
         self.assertLessEqual(abs(data["dots"] - 40), 6)
         self.assertEqual(data["page_mm"], [210, 297])
+
+    def test_sixteen_bit_gray_in_either_byte_order_gives_the_dots_of_the_8_bit_picture(self):
+        gray = Image.new("L", (400, 400), 200)
+        ImageDraw.Draw(gray).ellipse((80, 80, 320, 320), fill=60)
+        deep = np.asarray(gray).astype(np.uint16) * 257
+        plain = self.run_on(gray)[0]["dots.json"]
+        for mode, order in (("I;16", "<u2"), ("I;16B", ">u2")):
+            with self.subTest(mode):
+                picture = Image.frombytes(mode, gray.size, deep.astype(order).tobytes())
+                self.assertEqual(self.run_on(picture, "in.tif")[0]["dots.json"], plain)
 
     def test_dots_lie_on_the_shape(self):
         _, data = self.run_on(self.disc(), dots=30)

@@ -21,8 +21,8 @@ def shade(path):
     with Image.open(path) as im:
         im.seek(0)
         im = ImageOps.exif_transpose(im)
-        if im.mode == "I;16":
-            im = im.point(lambda v: v / 256).convert("L")
+        if im.mode.startswith("I;16"):          # scanners and Macs often store the bytes in the other order (I;16B)
+            im = Image.fromarray((np.asarray(im) >> 8).astype(np.uint8))
         rgba = im.convert("RGBA")
     white = Image.new("RGBA", rgba.size, "white")
     white.alpha_composite(rgba)

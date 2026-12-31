@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageStat
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
@@ -38,6 +39,16 @@ class StringArt(unittest.TestCase):
         self.assertEqual(len(visited), report["runs"])
         self.assertTrue(0 < report["runs"] <= 200)
         self.assertTrue(all(0 <= n < 80 for n in visited))
+
+    def test_sixteen_bit_gray_in_either_byte_order_is_as_dark_as_the_8_bit_picture(self):
+        ramp = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
+        path = os.path.join(self.dir, "in.tif")
+        Image.fromarray(ramp).save(path)
+        plain = string_art.shade(path)
+        for mode, order in (("I;16", "<u2"), ("I;16B", ">u2")):
+            with self.subTest(mode):
+                Image.frombytes(mode, (256, 256), (ramp.astype(np.uint16) * 257).astype(order).tobytes()).save(path)
+                self.assertTrue(np.array_equal(string_art.shade(path), plain))
 
     def test_thread_goes_where_the_picture_is_dark(self):
         order = string_art.wind(string_art.shade(self.picture()), 120, 300, 0.18)
