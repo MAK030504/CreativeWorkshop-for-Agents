@@ -93,6 +93,31 @@ class Panels(Files):
         self.stops("pictures.none", page.pictures, self.pictures(RED, names=["a.txt"]))
         self.stops("pictures.too-many", page.pictures, self.pictures(*[RED] * 17))
 
+    def deep(self, *files):
+        path = os.path.join(self.folder, "deep.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            for n, (kind, image) in enumerate(files):
+                data = io.BytesIO()
+                image.save(data, kind)
+                archive.writestr(f"{n}.{kind.lower()}", data.getvalue())
+        return path
+
+    def test_gray_pictures_of_16_and_32_bits_keep_their_shades(self):
+        shades = np.tile(np.arange(256, dtype=np.uint8), (8, 1))
+        whole = shades.astype(np.uint16) * 257
+        big_endian = Image.frombytes("I;16B", (256, 8), whole.astype(">u2").tobytes())
+        found = page.pictures(self.deep(("PNG", Image.fromarray(whole)), ("TIFF", big_endian), ("TIFF", Image.fromarray(whole.astype(np.int32))),
+                                        ("TIFF", Image.fromarray(shades.astype(np.float32) / 255))))
+        for name, picture in zip(("16-bit", "16-bit big-endian", "whole numbers", "decimals"), found, strict=True):
+            with self.subTest(name):
+                self.assertTrue(np.array_equal(np.asarray(picture), np.dstack([shades] * 3)))
+
+    def test_gray_values_without_a_known_brightness_are_refused(self):
+        for mode, value in (("I", 70000), ("I", -1), ("F", 200.0), ("F", float("nan"))):
+            with self.subTest(mode=mode, value=value):
+                message = self.stops("pictures.unknown-brightness", page.pictures, self.deep(("TIFF", Image.new(mode, (20, 20), value))))
+                self.assertIn("0.tiff", message)
+
     def test_rows(self):
         self.assertEqual(page.rows("2, 1", [1, 1, 1], 100, 100, 1), [2, 1])
         for wrong in ("2,2", "3,0", "a"):
