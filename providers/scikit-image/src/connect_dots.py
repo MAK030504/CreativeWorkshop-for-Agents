@@ -13,6 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from skimage import filters, measure
 
+import depth
+
 DPI = 200
 PAPERS = {"a4": (210, 297), "letter": (215.9, 279.4), "a3": (297, 420)}
 MARGIN_MM = 15
@@ -29,7 +31,7 @@ def _picture(path):
         im.seek(0)
         im = ImageOps.exif_transpose(im)
         if im.mode.startswith("I;16"):          # scanners and Macs often store the bytes in the other order (I;16B)
-            im = Image.fromarray((np.asarray(im) >> 8).astype(np.uint8))
+            im = depth.gray16(im)
         rgba = im.convert("RGBA")
     clear = rgba.getchannel("A").getextrema()[0] < 128
     white = Image.new("RGBA", rgba.size, "white")

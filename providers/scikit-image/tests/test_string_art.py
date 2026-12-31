@@ -40,6 +40,15 @@ class StringArt(unittest.TestCase):
         self.assertTrue(0 < report["runs"] <= 200)
         self.assertTrue(all(0 <= n < 80 for n in visited))
 
+    def test_transparent_gray_is_white_paper(self):
+        path = os.path.join(self.dir, "key.png")
+        levels = np.zeros((100, 100), dtype=np.uint16)
+        levels[40:60, 40:60] = 32768
+        Image.fromarray(levels).save(path, transparency=0)
+        dark = string_art.shade(path)
+        self.assertEqual(dark[250, 100], 0)
+        self.assertAlmostEqual(dark[250, 250], 127 / 255, places=5)
+
     def test_sixteen_bit_gray_in_either_byte_order_is_as_dark_as_the_8_bit_picture(self):
         ramp = np.tile(np.arange(256, dtype=np.uint8), (256, 1))
         path = os.path.join(self.dir, "in.tif")

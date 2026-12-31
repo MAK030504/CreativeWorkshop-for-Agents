@@ -40,6 +40,13 @@ class ConnectDots(unittest.TestCase):
         self.assertLessEqual(abs(data["dots"] - 40), 6)
         self.assertEqual(data["page_mm"], [210, 297])
 
+    def test_transparent_gray_is_matched_before_reducing_to_eight_bits(self):
+        path = os.path.join(self.dir, "key.png")
+        Image.fromarray(np.array([[0, 1, 32768]], dtype=np.uint16)).save(path, transparency=0)
+        grey, alpha = connect_dots._picture(path)
+        self.assertEqual(list(alpha.tobytes()), [0, 255, 255])
+        self.assertEqual(list(grey.tobytes()), [255, 0, 128])
+
     def test_sixteen_bit_gray_in_either_byte_order_gives_the_dots_of_the_8_bit_picture(self):
         gray = Image.new("L", (400, 400), 200)
         ImageDraw.Draw(gray).ellipse((80, 80, 320, 320), fill=60)

@@ -12,6 +12,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 from skimage.draw import line, line_aa
 
+import depth
+
 SIDE = 500            # the board is worked out at this many pixels
 SKIP = 0.08           # runs between nails closer than this share of the ring add nothing but rim
 
@@ -22,7 +24,7 @@ def shade(path):
         im.seek(0)
         im = ImageOps.exif_transpose(im)
         if im.mode.startswith("I;16"):          # scanners and Macs often store the bytes in the other order (I;16B)
-            im = Image.fromarray((np.asarray(im) >> 8).astype(np.uint8))
+            im = depth.gray16(im)
         rgba = im.convert("RGBA")
     white = Image.new("RGBA", rgba.size, "white")
     white.alpha_composite(rgba)
