@@ -113,18 +113,21 @@ def _inside(f, start, end, path):
                 yield from _inside(f, first, last, path[1:])
 
 
-def _mp4(f, size, sample):
+def _mp4(f, size, sample, extension):
     brand = sample[8:12]
     kinds = set()
     for first, _ in _inside(f, 0, size, (b"moov", b"trak", b"mdia", b"hdlr")):
         f.seek(first + 8)
         kinds.add(f.read(4))
-    if b"soun" in kinds and b"vide" not in kinds:
+    sound = b"soun" in kinds and b"vide" not in kinds
+    category = "audio" if sound else "video"
+    # QuickTime and phone recordings keep the name of their container, also when they hold only sound.
+    if brand == b"qt  " or extension == "mov":
+        return "mov", "video/quicktime", category       # no other type is registered for sound alone
+    if brand[:3] in (b"3gp", b"3g2"):
+        return brand[:3].decode(), category + ("/3gpp" if brand[:3] == b"3gp" else "/3gpp2"), category
+    if sound:
         return ("m4b" if brand == b"M4B " else "m4a"), "audio/mp4", "audio"
-    if brand[:3] == b"3gp":
-        return "3gp", "video/3gpp", "video"
-    if brand[:3] == b"3g2":
-        return "3g2", "video/3gpp2", "video"
     if brand in (b"M4V ", b"M4VH", b"M4VP"):
         return "m4v", "video/x-m4v", "video"
     return None
@@ -171,7 +174,7 @@ def look_inside(path, extension, sample):
             if extension == "wmv":
                 return _asf(f, size)
             if extension in ("mp4", "mov", "m4v", "3gp"):
-                return _mp4(f, size, sample)
+                return _mp4(f, size, sample, extension)
             if extension == "zip":
                 return _zip(path)
             if extension == "tif":

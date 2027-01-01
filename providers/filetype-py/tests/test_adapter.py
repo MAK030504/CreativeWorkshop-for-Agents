@@ -128,7 +128,10 @@ class TestFiletypePyAdapter(unittest.TestCase):
             return box(b"ftyp", brand + bytes(4) + b"isom") + box(b"mdat", bytes(99999)) + box(b"moov", b"".join(handlers))
 
         for brand, tracks, expected in ((b"isom", (b"vide", b"soun"), ("mp4", "video")), (b"isom", (b"soun",), ("m4a", "audio")),
-                                        (b"3gp4", (b"vide",), ("3gp", "video")), (b"M4V ", (b"vide",), ("m4v", "video"))):
+                                        (b"3gp4", (b"vide",), ("3gp", "video")), (b"M4V ", (b"vide",), ("m4v", "video")),
+                                        (b"M4A ", (b"soun",), ("m4a", "audio")), (b"M4B ", (b"soun",), ("m4b", "audio")),
+                                        (b"qt  ", (b"soun",), ("mov", "audio")), (b"qt  ", (b"vide", b"soun"), ("mov", "video")),
+                                        (b"3gp4", (b"soun",), ("3gp", "audio")), (b"3g2a", (b"soun",), ("3g2", "audio"))):
             self.assertEqual(self.probe(mp4(brand, *tracks)), expected, (brand, tracks))
 
     def test_damaged_containers_keep_the_name_of_their_first_bytes(self):
