@@ -3,16 +3,19 @@ import base64
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ADAPTER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "adapter.py")
 SVG = os.path.join(ROOT, "conformance", "fixtures", "vector", "mark.svg")
+SPACE = "{http://www.w3.org/2000/svg}"
 
 
 class ResvgTests(unittest.TestCase):
@@ -211,6 +214,90 @@ class ResvgTests(unittest.TestCase):
             with open(image["path"], "rb") as f:
                 pictures.append(f.read())
         self.assertEqual(pictures[0], pictures[1])
+
+    def labels(self, content, capability="vector.svg.normalize", size='width="400" height="200"', **settings):
+        """The output for an SVG with HTML in it. H stands for the namespace of HTML."""
+        path = os.path.join(self.tmp, "labels.svg")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {size}>{content}</svg>'.replace(" H", ' xmlns="http://www.w3.org/1999/xhtml"'))
+        reply = self.call({"method": "invoke", "params": {"capability": capability, "settings": settings, "output_dir": self.tmp,
+                                                         "inputs": {"vector": {"path": path, "format": "svg"}}}})[0]
+        return next(iter(reply["result"]["outputs"].values()))
+
+    def boxes(self, out):
+        """For each text in a normalized SVG: its colour, and its left, top, right and bottom."""
+        found = []
+        for group in ET.parse(out["path"]).getroot().iter(f"{SPACE}g"):
+            if group.find(f"{SPACE}path") is None or group.find(f"{SPACE}g") is not None:
+                continue
+            paths = group.findall(f"{SPACE}path")
+            numbers = [float(n) for path in paths for n in re.findall(r"-?[\d.]+", path.get("d"))]
+            found.append((paths[0].get("fill"), min(numbers[::2]), min(numbers[1::2]), max(numbers[::2]), max(numbers[1::2])))
+        return found
+
+    def test_labels_of_a_mermaid_diagram_are_drawn(self):
+        # as Mermaid writes them: the colour comes from a rule, the place from the groups around
+        out = self.labels("""<style>#m{font-family:sans-serif;font-size:16px;fill:#333} #m .nodeLabel{color:#131300}
+            #m .label text,#m .other{fill:red;color:red} #m .edgeLabel{background-color:rgba(232,232,232,0.8)}</style>
+            <g id="m"><g class="label" transform="translate(50 60)"><foreignObject width="110" height="24">
+            <div H style="display: table-cell; white-space: nowrap; line-height: 1.5; text-align: center;"><span class="nodeLabel"><p>Upload photo</p></span></div>
+            </foreignObject></g><g transform="translate(5 5)"><foreignObject width="30" height="24">
+            <div H class="edgeLabel">Yes</div></foreignObject></g></g>""")
+        self.assertNotIn("warnings", out["props"])
+        (color, left, top, right, bottom), _ = self.boxes(out)
+        self.assertEqual(color, "#131300")
+        self.assertAlmostEqual((left + right) / 2, 55, delta=2)        # the middle of the label, in its own group
+        self.assertTrue(4 <= top < bottom <= 24, (top, bottom))
+        with open(out["path"], encoding="utf-8") as f:
+            self.assertIn('fill="#e8e8e8"', f.read())                  # the paper of the label on the line
+
+    def test_labels_show_in_a_picture(self):
+        label = '<foreignObject width="100" height="40"><p H style="font-size:30px;color:#ff0000">{}</p></foreignObject>'
+        shown = []
+        for words in ("Hello", ""):
+            with open(self.labels(label.format(words), "vector.render.raster")["path"], "rb") as f:
+                shown.append(f.read())
+        self.assertNotEqual(*shown)
+
+    def test_long_labels_are_broken_to_their_width(self):
+        words = "A long label that has to be broken over several lines"
+        label = '<foreignObject x="20" width="150" height="90"><div H style="{}">' + words + "</div></foreignObject>"
+        lines = self.boxes(self.labels(label.format("text-align:right")))
+        self.assertGreater(len(lines), 2)
+        for _, left, _, right, _ in lines:
+            self.assertGreater(left, 15)
+            self.assertAlmostEqual(right, 170, delta=3)
+        self.assertEqual([a[4] < b[4] for a, b in zip(lines, lines[1:])], [True] * (len(lines) - 1))
+        self.assertEqual(len(self.boxes(self.labels(label.format("white-space:nowrap")))), 1)
+
+    def test_lines_styles_and_places_of_labels(self):
+        out = self.labels("""<foreignObject width="200" height="100"><div H style="display:flex;align-items:center;justify-content:center">
+            <span>one <b>two</b></span></div></foreignObject>""")
+        (_, left, top, right, bottom), = self.boxes(out)
+        self.assertAlmostEqual((left + right) / 2, 100, delta=2)
+        self.assertAlmostEqual((top + bottom) / 2, 50, delta=4)
+        rows = self.boxes(self.labels("""<foreignObject width="50%" height="100"><div H>First<br/><br/>Third<ul><li>a</li></ul></div>
+            <p H style="display:none">gone</p></foreignObject>"""))
+        self.assertEqual(len(rows), 3)
+        self.assertAlmostEqual(rows[1][4] - rows[0][4], 2 * 1.2 * 16, delta=1)      # the empty line between keeps its height
+        # paragraphs have space around them, which most diagram programs turn off. Where two meet, one counts
+        label = '<foreignObject width="99" height="99"><div H><p{0}>I</p><p{0}>I</p></div></foreignObject>'
+        apart, close = (self.boxes(self.labels(label.format(style))) for style in ("", " style='margin:0'"))
+        for number in (0, 1):
+            self.assertAlmostEqual(apart[number][4] - close[number][4], 16 * (number + 1), delta=0.5)
+        # unless the label is too low for them: then the page it comes from had none
+        low = self.boxes(self.labels(label.format("").replace('height="99"', 'height="40"')))
+        self.assertEqual([box[4] for box in low], [box[4] for box in close])
+
+    def test_labels_with_more_than_words(self):
+        out = self.labels('<foreignObject width="100" height="40"><div H><img src="a.png"/>Cat</div></foreignObject>')
+        self.assertIn("<img>", out["props"]["warnings"][0])
+        self.assertEqual(len(self.boxes(out)), 1)
+        # draw.io adds plain text for programs without HTML. Both would be one on the other.
+        out = self.labels("""<switch><foreignObject width="100" height="40"><p H>A much longer label</p></foreignObject>
+            <text y="20">I</text></switch>""")
+        (_, left, _, right, _), = self.boxes(out)
+        self.assertLess(right - left, 10)
 
     def test_an_svg_cannot_pull_in_pictures_from_outside_its_folder(self):
         secret = os.path.join(self.tmp, "private", "photo.png")
