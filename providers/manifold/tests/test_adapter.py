@@ -2,6 +2,7 @@
 
     .cw/envs/manifold/bin/python -I providers/manifold/tests/test_adapter.py
 """
+import gzip
 import json
 import math
 import os
@@ -212,6 +213,21 @@ class ManifoldTests(AdapterCase):
         named = '<text x="5" y="50" font-family="No Such Font">Hi</text>'
         for drawing in (named, named + '<text x="5" y="90" font-family="sans-serif">Hi</text>'):
             self.assertIn("outlines", self.ask(drawing)["error"]["message"])
+
+    def test_a_missing_font_is_noticed_in_a_compressed_svg_too(self):
+        page = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">%s</svg>'
+        text = '<text x="5" y="50" font-size="30" font-family="%s">Hi</text>'
+        missing, spare = text % "No Such Font", text % "No Such Font, sans-serif"
+        for kind, pack in (("plain", bytes), ("compressed", gzip.compress)):
+            for drawing, fine in ((missing, False), (missing + spare, False), (spare, True)):
+                with self.subTest(kind=kind, drawing=drawing):
+                    path = os.path.join(self.tmp, "packed.svg")
+                    with open(path, "wb") as f:
+                        f.write(pack((page % drawing).encode()))
+                    reply = self.ask(path)
+                    self.assertEqual("result" in reply, fine, reply)
+                    if not fine:
+                        self.assertIn("outlines", reply["error"]["message"])
 
     def test_a_drawing_with_nothing_solid_is_refused(self):
         for drawing in ("", '<rect width="9" height="9" fill="none"/>'):

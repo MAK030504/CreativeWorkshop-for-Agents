@@ -60,6 +60,11 @@ def _any_of_a_kind(path, out):
     return {"--font-family": found["serif"] or spare, **{f"--{kind}-family": name or spare for kind, name in found.items()}}
 
 
+def _can_have_text(data):
+    """Whether there may be lettering in an SVG, which can also be compressed."""
+    return data.startswith(b"\x1f\x8b") or b"text" in data
+
+
 def simplify(path, folder):
     """The same picture as plain paths. Lettering whose font is missing is refused.
 
@@ -74,7 +79,7 @@ def simplify(path, folder):
             kinds = _any_of_a_kind(path, out)
             lost = _flatten(path, out, *sum(kinds.items(), ()))
         with open(path, "rb") as f:
-            has_text = b"text" in f.read()
+            has_text = _can_have_text(f.read())
         if has_text and not lost:
             lost = [line for line in _flatten(path, trial, *sum({**kinds, "--serif-family": "no stand-in"}.items(), ()))
                     if not re.search(r"[' ](serif|sans-serif|cursive|fantasy|monospace)\b", line)]

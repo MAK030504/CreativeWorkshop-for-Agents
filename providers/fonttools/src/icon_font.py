@@ -89,6 +89,11 @@ def _any_of_a_kind(path, out):
     return {"--font-family": found["serif"] or spare, **{f"--{kind}-family": name or spare for kind, name in found.items()}}
 
 
+def _can_have_text(data):
+    """Whether there may be lettering in an SVG, which can also be compressed."""
+    return data.startswith(b"\x1f\x8b") or b"text" in data
+
+
 def _simplify(data, folder):
     """The drawing as plain paths. Lettering gets any font of its kind where it allows one, such as sans-serif. Lettering
     that names only fonts that are not installed is refused, because usvg leaves it out or draws it in a serif font."""
@@ -99,7 +104,7 @@ def _simplify(data, folder):
     if lost:
         kinds = _any_of_a_kind(source, out)
         lost = _flatten(source, out, kinds)
-    if not lost and b"text" in data:
+    if not lost and _can_have_text(data):
         lost = [line for line in _flatten(source, trial, {**kinds, "--serif-family": "no stand-in"}) if not re.search(ANY_FONT, line)]
     if lost:
         raise ValueError("has lettering whose font is not on this computer; convert the text to outlines")

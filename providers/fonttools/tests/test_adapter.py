@@ -1,5 +1,6 @@
 """Provider tests for fontTools adapter."""
 import copy
+import gzip
 import io
 import json
 import math
@@ -2033,6 +2034,8 @@ from test_edit_metrics import FontMetricsTests  # noqa: E402,F401
 class OffsetTests(unittest.TestCase):
     page = 'viewBox="0 0 100 100" width="100" height="100"'
 
+    packed = staticmethod(bytes)
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -2042,8 +2045,8 @@ class OffsetTests(unittest.TestCase):
         inputs = {}
         for port, body in zip(("vector", "other"), drawings):
             path = os.path.join(self.tmp, port + ".svg")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(f'<svg xmlns="http://www.w3.org/2000/svg" {self.page}>{body}</svg>')
+            with open(path, "wb") as f:
+                f.write(self.packed(f'<svg xmlns="http://www.w3.org/2000/svg" {self.page}>{body}</svg>'.encode()))
             inputs[port] = {"path": path}
         line = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "invoke", "params": {
             "capability": "vector.path.offset@1", "settings": settings, "inputs": inputs, "output_dir": self.tmp}}) + "\n"
@@ -2069,6 +2072,10 @@ class OffsetTests(unittest.TestCase):
         named = text.format('font-family="No Such Font"')
         for drawing in (named, named + text.format('font-family="sans-serif"')):
             self.assertIn("convert the text to outlines", self.run_on(drawing)[0])
+        self.packed = gzip.compress         # the same has to go for a compressed SVG
+        for drawing in (named, named + text.format('font-family="sans-serif"')):
+            self.assertIn("convert the text to outlines", self.run_on(drawing)[0])
+        self.assertIsNotNone(self.run_on(text.format('font-family="No Such Font, sans-serif"'))[1])
 
     def test_a_border_has_the_exact_width(self):
         circle, square = '<circle cx="50" cy="50" r="30"/>', '<rect x="30" y="30" width="40" height="40"/>'
