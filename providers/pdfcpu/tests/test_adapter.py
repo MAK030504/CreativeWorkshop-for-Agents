@@ -740,6 +740,36 @@ class PdfcpuTests(unittest.TestCase):
                 self.assertEqual(shape(outline.root), expected)
                 self.assertIsNone(outline.root[0].destination)
 
+    def test_split_keeps_website_bookmarks_and_the_look_of_all(self):
+        source = self.pdf(4)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            def go(title, number, **look):
+                return pikepdf.OutlineItem(title, pikepdf.Array([pdf.pages[number - 1].obj, pikepdf.Name.Fit]), **look)
+
+            def web(title):
+                return pikepdf.OutlineItem(title, action=pikepdf.Dictionary(
+                    S=pikepdf.Name.URI, URI=pikepdf.String("https://example.com/" + title)))
+
+            bold = pikepdf.models.outlines.OutlineItemFlag.Bold
+            folder = pikepdf.OutlineItem("Folder", color=(1, 0, 0), flags=bold)
+            one, four = go("One", 1, flags=bold), go("Four", 4, color=(0, 0, 1))
+            one.children += [web("near"), go("Three", 3)]
+            folder.children += [one, four]
+            with pdf.open_outline() as outline:
+                outline.root += [folder, web("home")]
+            pdf.save()
+
+        def shape(items):
+            return [(item.title, item.color, int(item.flags), str(item.action.URI) if item.action else None,
+                     shape(item.children)) for item in items]
+
+        home = ("home", None, 0, "https://example.com/home", [])
+        for part, expected in zip(self.split_parts(source, 2), (
+                [("One", None, 2, None, [("near", None, 0, "https://example.com/near", [])])],
+                [("Three", None, 0, None, []), ("Four", (0, 0, 1), 0, None, [])])):
+            with part.open_outline() as outline:
+                self.assertEqual(shape(outline.root), [("Folder", (1, 0, 0), 2, None, expected), home])
+
     def test_split_forms_can_still_be_filled_in(self):
         source = self.pdf(4)
         with pikepdf.open(source, allow_overwriting_input=True) as pdf:
