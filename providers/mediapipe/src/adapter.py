@@ -43,7 +43,10 @@ def read(path):
         image.load()
         image = ImageOps.exif_transpose(image)
         if image.mode.startswith("I;16"):
-            image = image.convert("I").point(lambda value: value / 257).convert("L")
+            samples, clear = np.asarray(image), image.info.get("transparency")
+            image = Image.fromarray((samples // 257).astype(np.uint8))
+            if clear is not None:       # one exact 16-bit shade; its neighbours can look the same in 8 bits
+                image.putalpha(Image.fromarray(np.where(samples == clear, 0, 255).astype(np.uint8)))
         if image.has_transparency_data:
             image = image.convert("RGBA")
             image = Image.alpha_composite(Image.new("RGBA", image.size, "black"), image)

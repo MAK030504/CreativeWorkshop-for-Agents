@@ -14,6 +14,8 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADAPTER = os.path.join(os.path.dirname(HERE), "src", "adapter.py")
+sys.path.insert(0, os.path.dirname(ADAPTER))
+import adapter  # noqa: E402
 FIXTURES = os.path.join(HERE, "..", "..", "..", "conformance", "fixtures")
 PORTRAIT = os.path.join(FIXTURES, "image", "astronaut.jpg")         # one woman, seen from the front, to the waist
 LANDSCAPE = os.path.join(FIXTURES, "image", "landscape.png")
@@ -67,6 +69,17 @@ class Provider(unittest.TestCase):
         exif = Image.Exif()
         exif[0x0112] = 6
         return self.save("phone.jpg", self.portrait.transpose(Image.Transpose.ROTATE_90), quality=98, exif=exif)
+
+
+class Reading(unittest.TestCase):
+    def test_only_the_see_through_shade_of_a_16_bit_picture_turns_black(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "scan.png")
+            for clear in (0, 32768, 32896):
+                with self.subTest(clear=clear):
+                    shades = np.array([[clear, clear + 1, 65535]], np.uint16)
+                    Image.fromarray(shades).save(path, transparency=clear)
+                    self.assertEqual(adapter.read(path)[0].tolist(), [[0] * 3, [(clear + 1) // 257] * 3, [255] * 3])
 
 
 class FaceLandmarks(Provider):
