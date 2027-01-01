@@ -95,6 +95,14 @@ LOSSES = re.compile(r"^Warning: ((?:unable to|required extension|ignoring primit
 TEXTURES = {"webp": ["-tw"], "ktx2": ["-tc"], "ktx2-detailed": ["-tu", "-tj", "4"]}
 
 
+def _size_limit(s):
+    """gltfpack rounds each side up to a multiple of 4 after it scales, so a limit in between would be passed."""
+    limit = s.get("max_size") or 0
+    if 0 < limit < 4:
+        raise ValueError("the sides of these textures are multiples of 4 pixels. Use a max_size of 4 or more")
+    return ["-tl", str(limit - limit % 4)] if limit else []
+
+
 def _texture_kinds(model):
     return {image.get("mimeType") or image.get("uri", "")[5:].split(";")[0] for image in model.get("images", [])}
 
@@ -165,8 +173,7 @@ def compress_textures(inputs, s, out_dir):
     # -kv keeps what no material uses, such as spare UV sets and tangents
     extra = ["-noq", "-ke", "-ac", "-af", "0", "-kv", *TEXTURES[s.get("format", "webp")],
              "-tq", str(max(1, round(s.get("quality", 80) / 10)))]
-    if s.get("max_size"):
-        extra += ["-tl", str(s["max_size"])]
+    extra += _size_limit(s)
     result = _run(inputs, out_dir, extra, LOSSES)
     out = result["mesh"]["path"]
     _mend_morphed_tangents(out)
