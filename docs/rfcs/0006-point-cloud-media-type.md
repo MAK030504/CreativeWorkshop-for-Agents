@@ -49,6 +49,8 @@ A PLY that has faces is refused at a `PointCloud` input as a `Mesh`. Its corners
 
 A [working prototype](https://github.com/MAK030504/CreativeWorkshop-for-Agents/tree/cw/pointcloud-prototype) has the type, the lookup and `reconstruct-surface` on Open3D 0.20.0, with tests. It is there to check this proposal and can change with it. It rebuilt a coloured ring from 3,000 points as a closed surface with its hole in about 2 seconds, and a ring of 500,000 points in 35 seconds, on Linux.
 
+The same ring, a PLY without faces, also went through the end-to-end check below. `3d.mesh.decimate` accepted it in `plan` and refused it in `run` with "3D scene contains no mesh geometry". Building a surface first and then reducing it gave a closed mesh of 9,776 triangles.
+
 It also showed two limits of Open3D that matter for the choice of tool, not for the media type:
 
 - On Linux it needs the system library `libEGL`. A server without a desktop may lack it, and the import then fails. The prototype reports this with the package to install. AGENTS.md rules out system-wide installs, so maintainers may want to decide whether that is acceptable.
@@ -62,4 +64,9 @@ It also showed two limits of Open3D that matter for the choice of tool, not for 
 - At a `PointCloud` input, identify a PLY with points and no faces as `PointCloud`, in text and binary form and with either kind of line ending. A header that declares zero faces counts as no faces.
 - At the same input, keep `Mesh` for a PLY that has faces, triangle strips or edges, has no points, is damaged, or does not exist.
 - Keep `Mesh` for every PLY at a `Mesh` or `Any` input and when no type is expected.
-- Plan and run a pipeline that builds a surface from a scan and then reduces its triangles.
+- Use one and the same PLY without faces for an end-to-end check, and compare what `plan` and `run` decide:
+  - At a `Mesh` input, such as `3d.mesh.decimate`, `plan` accepts it as a `Mesh`, as it does today. `run` then stops with the tool's own message that the file holds no surface.
+  - At a `PointCloud` input, `plan` and `run` both take it as a `PointCloud`.
+  - In a pipeline that builds a surface and then reduces its triangles, `plan` shows `PointCloud` to `Mesh` to `Mesh`, and `run` returns a mesh with faces.
+
+  These checks are about the media type. They hold for any tool that builds the surface, so the limits of Open3D on Linux and Intel Macs are tested with that tool and not here.
