@@ -6,7 +6,7 @@ import sys
 from array import array
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import ExifTags, Image, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # tools run isolated: name our own folder
 import regions  # noqa: E402
@@ -146,12 +146,38 @@ def _to_8bit(image):
     return image.convert("I").point(lambda value: (value + 128) / 257).convert("L")
 
 
+def _see_through(opened):
+    """The transparency of a PNG that names one of its shades as see-through, or None where Pillow itself reads it right.
+
+    Pillow compares that shade with samples it has already turned to 8 bits, and so misses it in every other depth, or
+    would take its neighbours for it. Call this before the picture is loaded."""
+    shade = opened.info.get("transparency")
+    layout = opened.tile[0].args if opened.format == "PNG" and opened.tile else None
+    if shade is None or layout not in ("L;2", "L;4", "I;16B", "RGB;16B"):
+        return None
+    if layout == "RGB;16B":             # the high and the low half of each sample, in two readings
+        with Image.open(opened.filename) as again:
+            again.tile = [part._replace(args="RGB;16L") for part in again.tile]
+            low = np.asarray(again.convert("RGB"))
+        samples = np.asarray(opened).astype(np.uint16) * 256 + low
+        empty = (samples == np.array(shade, np.uint16)).all(-1)
+    else:
+        empty = np.asarray(opened) == shade * {"L;2": 85, "L;4": 17, "I;16B": 1}[layout]
+    alpha = Image.fromarray(np.where(empty, 0, 255).astype(np.uint8))
+    alpha.getexif()[ExifTags.Base.Orientation] = opened.getexif().get(ExifTags.Base.Orientation, 1)
+    return ImageOps.exif_transpose(alpha)
+
+
 def _split(params):
     _ensure_windows_username()
     os.makedirs(params["output_dir"], exist_ok=True)
     with Image.open(params["inputs"]["image"]["path"]) as opened:
+        alpha = _see_through(opened)
         picture = _to_8bit(ImageOps.exif_transpose(opened))
         picture.load()
+    if alpha:
+        picture.info.pop("transparency", None)
+        picture.putalpha(alpha)
     # A gray or CMYK profile does not fit the RGB pictures that come out.
     profile = picture.info.get("icc_profile") if picture.mode in ("RGB", "RGBA", "P") else None
     return regions.split(picture, profile, params["settings"], params["output_dir"], _files_dir())

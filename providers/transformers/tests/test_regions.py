@@ -2,10 +2,12 @@
 import io
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from unittest import mock
 
 import numpy as np
@@ -209,6 +211,35 @@ class TestFiles(Case):
         picture = Image.fromarray(np.full((100, 200), 32896, np.uint16))
         files = self.split(picture, [block(0, 0, 90, 100)])
         self.assertEqual(files["objects/001.png"].getpixel((5, 5)), (128, 128, 128, 255))
+
+    def test_a_see_through_shade_is_found_in_every_depth(self):
+        """A PNG can name one shade as see-through. Here its neighbour is the square, which looks the same in 8 bits."""
+        square = block(100, 30, 140, 70)
+        found = [block(0, 0, 60, 100), square]
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        for name, depth, colours, shade in (("gray", 16, 1, 40000), ("colour", 16, 3, 40000), ("gray", 8, 1, 100), ("colour", 8, 3, 100),
+                                            ("gray", 4, 1, 5), ("gray", 2, 1, 1)):
+            samples = np.repeat((square + shade)[..., None], colours, axis=2).reshape(100, -1)
+            bits = (samples[..., None] >> np.arange(depth - 1, -1, -1) & 1).astype(np.uint8).reshape(100, -1)
+            rows = b"".join(b"\0" + np.packbits(row).tobytes() for row in bits)
+            for turned in (False, True):
+                exif = Image.Exif()
+                exif[0x0112] = 3 if turned else 1           # upside down
+                data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 200, 100, depth, 2 if colours == 3 else 0, 0, 0, 0))
+                        + chunk(b"tRNS", struct.pack(">H", shade) * colours) + chunk(b"eXIf", exif.tobytes().removeprefix(b"Exif\0\0"))
+                        + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+                finds = [np.rot90(find, 2) for find in found] if turned else found
+                with self.subTest(name, depth=depth, turned=turned):
+                    def save(path, data=data):
+                        with open(path, "wb") as file:
+                            file.write(data)
+
+                    files = self.split(mock.Mock(save=save), finds, most=1, size="canvas")
+                    np.testing.assert_array_equal(np.asarray(files["map.png"]), finds[1])
+                    np.testing.assert_array_equal(np.asarray(files["objects/001.png"])[..., 3], finds[1] * 255)
 
     def test_the_same_picture_gives_the_same_file(self):
         picture = Image.new("RGB", (200, 100), "navy")
