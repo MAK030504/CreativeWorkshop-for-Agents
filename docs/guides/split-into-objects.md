@@ -27,6 +27,9 @@ Every pixel belongs to one object only. A badge on a jacket is its own object, a
 ## Put the parts back together
 
 `--size canvas` saves every PNG at the size of the picture, so that they stack in place in any editor or video program.
+The edges of the objects are soft in a picture that is more than 1024 pixels wide or high. Stacked PNGs can then be slightly
+see-through where two objects meet. Put the original picture below them to hide it, or use `map.png`, which gives each
+pixel to exactly one object.
 Without it, each PNG is trimmed, and `x` and `y` in `objects.json` say where it goes.
 
 ## Good to know
