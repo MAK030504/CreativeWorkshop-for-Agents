@@ -66,6 +66,19 @@ class TestWithoutModel(EmbedCase):
         grey = Image.fromarray(np.full((8, 8), 32896, dtype=np.uint16))
         self.assertEqual(self.seen(grey).getpixel((4, 4)), (128, 128, 128))
 
+    def test_a_cutout_looks_the_same_in_8_and_16_bits(self):
+        shades = np.zeros((18, 32), np.uint8)
+        shades[1:17, 8:24] = np.arange(100, 116)
+        for clear in (0, 128):
+            with self.subTest(clear=clear):
+                canvas = np.where(shades == 0, clear, shades).astype(np.uint16)
+                few = self.seen(Image.fromarray(canvas.astype(np.uint8)), transparency=clear)
+                many = self.seen(Image.fromarray(canvas * 257), transparency=clear * 257)
+                self.assertEqual(few.getpixel((0, 0)), (255, 255, 255))
+                self.assertTrue(np.array_equal(np.asarray(few), np.asarray(many)))
+        near = self.seen(Image.fromarray(np.array([[32896, 32897]], np.uint16)), transparency=32896)
+        self.assertEqual([near.getpixel((x, 0))[0] for x in (0, 1)], [255, 128])
+
     def test_turned_photo_is_seen_upright(self):
         exif = Image.Exif()
         exif[0x0112] = 6
@@ -73,7 +86,7 @@ class TestWithoutModel(EmbedCase):
 
     def test_missing_model_says_how_to_get_it(self):
         with mock.patch.dict(os.environ, {"CW_FILES_DIR": self.tmp}), mock.patch.dict(adapter._LOADED, clear=True), \
-                self.assertRaisesRegex(FileNotFoundError, "cw add siglip"):
+                self.assertRaisesRegex(FileNotFoundError, "cw add siglip2"):
             adapter._session("vision.onnx")
 
     def test_other_utilities_are_refused(self):

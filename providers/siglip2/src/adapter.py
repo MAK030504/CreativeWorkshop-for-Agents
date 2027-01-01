@@ -6,7 +6,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageOps
 
-PROVIDER = "siglip"
+PROVIDER = "siglip2"
 UPSTREAM_VERSION = "2"
 CAPABILITY = "image.analyze.embed@1"
 MODEL_NAME = "siglip2-base-patch16-224"
@@ -25,7 +25,7 @@ def _session(name):
     if name not in _LOADED:
         if not os.path.isfile(_file(name)):
             raise FileNotFoundError(f"SigLIP 2 was not found at {_file(name)}; "
-                                    "run `bin/cw add siglip` while connected to the internet")
+                                    "run `bin/cw add siglip2` while connected to the internet")
         import onnxruntime
         _LOADED[name] = onnxruntime.InferenceSession(_file(name), providers=["CPUExecutionProvider"])
     return _LOADED[name]
@@ -43,7 +43,10 @@ def _visible_rgb(image):
     image = ImageOps.exif_transpose(image)
     if image.mode.startswith("I;16"):
         # Pillow clips 16-bit grey instead of scaling it, which turns the picture white.
-        image = Image.fromarray((np.asarray(image) // 257).astype(np.uint8))
+        samples, clear = np.asarray(image), image.info.get("transparency")
+        image = Image.fromarray((samples // 257).astype(np.uint8))
+        if clear is not None:       # one exact 16-bit shade; its neighbours can look the same in 8 bits
+            image.putalpha(Image.fromarray(np.where(samples == clear, 0, 255).astype(np.uint8)))
     if image.has_transparency_data:
         image = image.convert("RGBA")
         image = Image.alpha_composite(Image.new("RGBA", image.size, (255, 255, 255, 255)), image)
@@ -121,7 +124,7 @@ def main():
         except Exception as exc:
             fix = "shorten the phrase" if "too long" in str(exc) else "check the input image and provider installation"
             reply["error"] = {"code": -32000, "message": str(exc),
-                              "data": {"code": "siglip.failed", "message": str(exc), "fix": fix}}
+                              "data": {"code": "siglip2.failed", "message": str(exc), "fix": fix}}
         sys.stdout.write(json.dumps(reply) + "\n")
         sys.stdout.flush()
         if method == "shutdown":
