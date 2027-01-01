@@ -282,9 +282,15 @@ class DxfTests(unittest.TestCase):
         self.assertIn("photo", self.warnings(f'<rect width="9" height="9" {RED}/><image width="20" height="20" href="{pixel}"/>'))
         self.assertIn("outside the page", self.warnings(f'<rect x="80" width="50" height="9" {RED}/>'))
 
+    def test_lettering_in_any_font_of_a_kind_gets_one(self):
+        for look in ("", 'font-family="sans-serif"', 'font-family="No Such Font, monospace"', 'font-family="cursive"'):
+            text = f'<text x="5" y="50" font-size="30" {look}>Hi</text>'
+            self.assertTrue(self.make(text)[0], look)
+
     def test_lettering_without_its_font_is_refused(self):
-        error = self.ask('<text x="5" y="50" font-family="No Such Font">Hi</text>')["error"]
-        self.assertIn("outlines", error["message"])
+        named = '<text x="5" y="50" font-family="No Such Font">Hi</text>'
+        for drawing in (named, named + '<text x="5" y="90" font-family="sans-serif">Hi</text>'):
+            self.assertIn("outlines", self.ask(drawing)["error"]["message"])
 
     def test_a_drawing_with_nothing_to_cut_is_refused(self):
         self.assertIn("no shapes", self.ask('<rect width="20" height="20" fill="none"/>')["error"]["message"])

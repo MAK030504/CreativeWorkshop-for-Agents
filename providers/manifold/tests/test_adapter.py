@@ -203,9 +203,15 @@ class ManifoldTests(AdapterCase):
         self.assertIn(out["props"]["colors"][0], ("#800080", "#7f007f", "#7f0080", "#80007f"))
         self.assertEqual(len(out["props"]["warnings"]), 2)
 
+    def test_lettering_in_any_font_of_a_kind_gets_one(self):
+        for look in ("", 'font-family="sans-serif"', 'font-family="No Such Font, monospace"', 'font-family="cursive"'):
+            text = f'<text x="5" y="50" font-size="30" {look}>Hi</text>'
+            self.assertTrue(self.make(text)["props"], look)
+
     def test_lettering_without_its_font_is_refused(self):
-        error = self.ask('<text x="5" y="50" font-family="No Such Font">Hi</text>')["error"]
-        self.assertIn("outlines", error["message"])
+        named = '<text x="5" y="50" font-family="No Such Font">Hi</text>'
+        for drawing in (named, named + '<text x="5" y="90" font-family="sans-serif">Hi</text>'):
+            self.assertIn("outlines", self.ask(drawing)["error"]["message"])
 
     def test_a_drawing_with_nothing_solid_is_refused(self):
         for drawing in ("", '<rect width="9" height="9" fill="none"/>'):

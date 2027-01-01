@@ -21,6 +21,14 @@ IDENTITY = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 CAPS = {"butt": pathops.LineCap.BUTT_CAP, "round": pathops.LineCap.ROUND_CAP, "square": pathops.LineCap.SQUARE_CAP}
 JOINS = {"miter": pathops.LineJoin.MITER_JOIN, "round": pathops.LineJoin.ROUND_JOIN,
          "bevel": pathops.LineJoin.BEVEL_JOIN}
+# The font to use where a drawing allows any of a kind. usvg itself knows only the first of each, and Linux has none of those.
+KINDS = {
+    "serif": ("Times New Roman", "Liberation Serif", "Tinos", "Times", "Noto Serif", "DejaVu Serif", "FreeSerif"),
+    "sans-serif": ("Arial", "Liberation Sans", "Arimo", "Helvetica", "Noto Sans", "DejaVu Sans", "FreeSans"),
+    "monospace": ("Courier New", "Liberation Mono", "Cousine", "Menlo", "Noto Sans Mono", "DejaVu Sans Mono", "FreeMono"),
+    "cursive": ("Comic Sans MS", "Comic Neue", "Apple Chancery", "URW Chancery L", "Z003"),
+    "fantasy": ("Impact", "Anton", "Papyrus"),
+}
 
 
 def _usvg():
@@ -41,6 +49,17 @@ def _flatten(path, out, *options):
     return [re.sub(r"^.*?\): ", "", line).rstrip(".") for line in run.stderr.splitlines() if "usvg::text" in line]
 
 
+def _any_of_a_kind(path, out):
+    """The usvg options that name an installed font for each kind, and for lettering that names no font at all."""
+    run = subprocess.run([_usvg(), "--list-fonts", path, out], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    installed = dict.fromkeys(re.findall(r"'([^']+) \([^()']*\)'", run.stdout))
+    found = {kind: next((name for name in names if name in installed), None) for kind, names in KINDS.items()}
+    spare = found["sans-serif"] or found["serif"] or next(iter(installed), None)
+    if not spare:
+        return {}
+    return {"--font-family": found["serif"] or spare, **{f"--{kind}-family": name or spare for kind, name in found.items()}}
+
+
 def simplify(path, folder):
     """The same picture as plain paths. Lettering whose font is missing is refused.
 
@@ -50,11 +69,14 @@ def simplify(path, folder):
     """
     out, trial = os.path.join(folder, "plain.svg"), os.path.join(folder, "trial.svg")
     try:
-        lost = _flatten(path, out)
+        lost, kinds = _flatten(path, out), {}
+        if lost:
+            kinds = _any_of_a_kind(path, out)
+            lost = _flatten(path, out, *sum(kinds.items(), ()))
         with open(path, "rb") as f:
             has_text = b"text" in f.read()
         if has_text and not lost:
-            lost = [line for line in _flatten(path, trial, "--serif-family", "no stand-in")
+            lost = [line for line in _flatten(path, trial, *sum({**kinds, "--serif-family": "no stand-in"}.items(), ()))
                     if not re.search(r"[' ](serif|sans-serif|cursive|fantasy|monospace)\b", line)]
         if lost:
             raise ValueError(f"some lettering has no font on this computer ({lost[0]}). "

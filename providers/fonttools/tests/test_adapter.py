@@ -2060,6 +2060,16 @@ class OffsetTests(unittest.TestCase):
             parts.append((path, element.attrib))
         return parts, out["props"]
 
+    def test_lettering_in_any_font_of_a_kind_gets_one(self):
+        text = '<text x="5" y="50" font-size="30" {}>Hi</text>'
+        for look in ("", 'font-family="sans-serif"', 'font-family="No Such Font, monospace"', 'font-family="cursive"'):
+            parts, props = self.run_on(text.format(look))
+            self.assertIsNotNone(props, parts)
+            self.assertEqual(len(parts), 2, look)       # the line around the letters, and the letters
+        named = text.format('font-family="No Such Font"')
+        for drawing in (named, named + text.format('font-family="sans-serif"')):
+            self.assertIn("convert the text to outlines", self.run_on(drawing)[0])
+
     def test_a_border_has_the_exact_width(self):
         circle, square = '<circle cx="50" cy="50" r="30"/>', '<rect x="30" y="30" width="40" height="40"/>'
         for drawing, settings, area in (
