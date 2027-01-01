@@ -365,7 +365,7 @@ def _write_utf8(inp, out_dir):
     return out
 
 
-def _write_labels(inp, out_dir):
+def _write_labels(inp, out_dir, default_font):
     """Write the HTML labels into a copy of the SVG as text, and say what of them cannot be shown."""
     with open(inp, "rb") as f:
         if b"foreignObject" not in f.read():
@@ -382,7 +382,7 @@ def _write_labels(inp, out_dir):
             _outline_text(source, outlined, [])
             return html_labels.widths(ET.parse(outlined).getroot(), len(lines))
 
-    _, left_out = html_labels.draw(tree.getroot(), _rules, measure)
+    _, left_out = html_labels.draw(tree.getroot(), _rules, measure, default_font if default_font in GENERIC_FONTS else repr(default_font))
     ET.register_namespace("", SVG_NS)
     ET.register_namespace("xlink", XLINK_NS)
     handle, out = tempfile.mkstemp(".svg", dir=out_dir)
@@ -392,14 +392,14 @@ def _write_labels(inp, out_dir):
 
 
 @contextlib.contextmanager
-def _readable(inp, out_dir, base_dir):
+def _readable(inp, out_dir, base_dir, default_font="serif"):
     """The SVG in a form that resvg reads in full, and warnings: UTF-8, with the values of CSS variables, HTML labels as
     text, and no pictures from outside its folder."""
     copies = [inp]
     try:
         copies.append(_write_utf8(inp, out_dir))
         copies.append(_write_variables(copies[-1], out_dir))
-        labelled, notes = _write_labels(copies[-1], out_dir)
+        labelled, notes = _write_labels(copies[-1], out_dir, default_font)
         copies.append(labelled)
         with _contained(labelled, out_dir, base_dir) as (drawing, warnings):
             yield drawing, notes + warnings
@@ -453,7 +453,7 @@ def svg_normalize(inp, s, out_dir):
 def text_to_path(inp, s, out_dir):
     default_font = str(s.get("default_font", "sans-serif")).strip() or "sans-serif"
     out = os.path.join(out_dir, "outlined.svg")
-    with _readable(inp, out_dir, Path(inp).parent.resolve()) as (drawing, warnings):
+    with _readable(inp, out_dir, Path(inp).parent.resolve(), default_font) as (drawing, warnings):
         warnings += _outline_text(drawing, out, _resources(inp), default_font)
     with open(out, encoding="utf-8") as f:
         svg = f.read()

@@ -10,9 +10,11 @@ import xml.etree.ElementTree as ET
 SVG = "{http://www.w3.org/2000/svg}"
 # What a label takes over from the parts around it
 INHERITED = {"color", "font-family", "font-size", "font-style", "font-weight", "text-align", "line-height", "white-space",
-             "visibility", "direction"}
+             "visibility", "direction", "font-variant", "font-stretch", "letter-spacing", "word-spacing"}
 SVG_ATTRIBUTES = INHERITED - {"text-align", "line-height", "white-space"}
-START = {"color": "black", "font-size": 16.0, "line-height": "normal", "white-space": "normal", "text-align": "start"}
+# What text looks like unless the label says otherwise. All of it is written, so that no rule for SVG text gets in.
+PLAIN = {"font-family": "serif", "font-weight": "normal", "font-style": "normal", "font-variant": "normal", "font-stretch": "normal"}
+START = {**PLAIN, "color": "black", "font-size": 16.0, "line-height": "normal", "white-space": "normal", "text-align": "start"}
 BLOCKS = {"address", "article", "aside", "blockquote", "body", "dd", "div", "dl", "dt", "figure", "footer", "form", "h1", "h2",
           "h3", "h4", "h5", "h6", "header", "html", "li", "main", "nav", "ol", "p", "pre", "section", "table", "tr", "ul"}
 BROWSER_STYLE = {
@@ -269,15 +271,17 @@ class _Label:
 
 
 def _write(parent, runs, anchor="start", **place):
-    """One line of SVG text. Its look is in the style attribute, which wins over rules such as `.label text {fill: …}`."""
+    """One line of SVG text. Its whole look is in the style attribute, which wins over rules such as `.label text {fill: …}`."""
     text = ET.SubElement(parent, f"{SVG}text", {
-        **place, "style": f"text-anchor:{anchor};dominant-baseline:auto;baseline-shift:baseline", "{http://www.w3.org/XML/1998/namespace}space": "preserve"})
+        **place, "style": f"text-anchor:{anchor};dominant-baseline:auto;baseline-shift:baseline;text-decoration:none;opacity:1", "{http://www.w3.org/XML/1998/namespace}space": "preserve"})
     for words, style in runs:
-        look = {"fill": style["color"], "stroke": "none", "font-size": f"{style['font-size']:g}px"}
-        for key in ("font-family", "font-weight", "font-style"):
-            value = str(style.get(key, ""))
-            if value and not re.search(r"[;{}<>]", value):
-                look[key] = value
+        look = {"fill": style["color"], "fill-opacity": 1, "stroke": "none", "text-decoration": "none",
+                "font-size": f"{style['font-size']:g}px"}
+        for key, usual in PLAIN.items():
+            value = str(style.get(key, usual))
+            look[key] = usual if re.search(r"[;{}<>]", value) else value
+        for key in ("letter-spacing", "word-spacing"):
+            look[key] = f"{_length(style.get(key, 0), style['font-size']) or 0:g}"
         span = ET.SubElement(text, f"{SVG}tspan", {"style": ";".join(f"{key}:{value}" for key, value in look.items())})
         span.text = words
     return text
@@ -350,10 +354,10 @@ def _page(root):
     return tuple(_length(root.get(key, "0").replace("%", "x")) or 0.0 for key in ("width", "height"))
 
 
-def draw(root, read_rules, measure):
+def draw(root, read_rules, measure, font="serif"):
     """Replace the HTML labels in the tree. Gives how many were written as text, and what of them cannot be shown.
 
-    measure(list of runs) gives the width of each in pixels, in the fonts that will be used.
+    measure(list of runs) gives the width of each in pixels, in the fonts that will be used. font is for words without one.
     """
     styles, page = _Styles(root, read_rules), _page(root)
     labels, left_out = [], set()
@@ -382,7 +386,7 @@ def draw(root, read_rules, measure):
             if shown and (lines or label.paper):
                 labels.append((child, label, lines, (x, y, width, height)))
 
-    first = styles.of([root], START, False)
+    first = styles.of([root], {**START, "font-family": font}, False)
     walk(root, [root], first)
     flat = [(line, box[2]) for _, _, lines, box in labels for line in lines]
     broken = iter(_break(flat, measure))

@@ -279,6 +279,20 @@ class ResvgTests(unittest.TestCase):
                 with self.subTest(align=align, rule=rule):
                     self.assertEqual(self.boxes(self.labels(label.format(f".label text {{ {rule} }}", align))), as_written)
 
+    def test_rules_for_svg_text_do_not_change_the_letters_of_a_label(self):
+        label = """<style>{}</style><g class="label"><foreignObject x="20" width="250" height="24">
+                   <div H style="font-size:16px;{}">Work<b>shop</b></div></foreignObject></g>"""
+        for own in ("", "font-family:monospace;letter-spacing:2px"):
+            as_written = self.boxes(self.labels(label.format("", own)))
+            for rule in ("font-weight:bold", "font-style:italic", "font-family:monospace", "font-family:sans-serif", "font-size:30px",
+                         "font-variant:small-caps", "letter-spacing:5px", "word-spacing:9px", "text-decoration:underline"):
+                for target in ("text", "tspan"):
+                    with self.subTest(own=own, rule=rule, target=target):
+                        self.assertEqual(self.boxes(self.labels(label.format(f".label {target} {{ {rule} }}", own))), as_written)
+        # what the parts around the label pass on still counts, as in a browser
+        wide = self.boxes(self.labels(label.format(".label { letter-spacing:5px }", "")))
+        self.assertGreater(wide[0][3], self.boxes(self.labels(label.format("", "")))[0][3] + 30)
+
     def test_spaces_that_a_label_keeps(self):
         def widths(words, style, room=300):
             label = f'<foreignObject width="{room}" height="90"><div H style="white-space:{style}">{words}</div></foreignObject>'
