@@ -96,9 +96,16 @@ LOSSES = re.compile(r"^Warning: ((?:unable to|required extension|ignoring primit
 TEXTURES = {"webp": ["-tw"], "ktx2": ["-tc"], "ktx2-detailed": ["-tu", "-tj", "4"]}
 
 
+def _size_limit(s):
+    """gltfpack rounds each side up to a multiple of 4 after it scales, so a limit in between would be passed."""
+    limit = s.get("max_size") or 0
+    if 0 < limit < 4:
+        raise ValueError("the sides of these textures are multiples of 4 pixels. Use a max_size of 4 or more")
+    return ["-tl", str(limit - limit % 4)] if limit else []
+
+
 def _texture_options(s, kind):
-    options = [*TEXTURES[kind], "-tq", str(max(1, round(s.get("quality", 80) / 10)))]
-    return options + ["-tl", str(s["max_size"])] if s.get("max_size") else options
+    return [*TEXTURES[kind], "-tq", str(max(1, round(s.get("quality", 80) / 10))), *_size_limit(s)]
 
 
 def _texture_kinds(model):

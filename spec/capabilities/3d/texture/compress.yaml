@@ -9,5 +9,5 @@ outputs:
 settings:
   format: { type: string, enum: [webp, ktx2, ktx2-detailed], default: webp, description: "webp for the smallest download, ktx2 to also use less graphics memory, ktx2-detailed for cleaner normal maps in a much larger file" }
   quality: { type: integer, minimum: 1, maximum: 100, default: 80, description: "texture quality in steps of ten (1 smallest, 100 best)" }
-  max_size: { type: integer, minimum: 0, maximum: 16384, default: 0, description: "longest side of a texture in pixels; larger ones are scaled down (0 keeps their size)" }
+  max_size: { type: integer, minimum: 0, maximum: 16384, default: 0, description: "longest side of a texture in pixels, at least 4; larger ones are scaled down to a multiple of 4 within it (0 keeps their size)" }
 deterministic: true

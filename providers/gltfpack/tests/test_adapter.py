@@ -204,6 +204,17 @@ class TextureTests(Base):
         self.assertEqual(self.ktx2_size(source, max_size=1024), (200, 100))
         self.assertEqual(self.ktx2_size(source), (200, 100))
 
+    def test_max_size_is_never_passed(self):
+        source = self.card()
+        for limit, size in [(4, (4, 4)), (49, (48, 24)), (50, (48, 24)), (199, (196, 100))]:
+            with self.subTest(max_size=limit):
+                self.assertEqual(self.ktx2_size(source, max_size=limit), size)
+                webp = self.compress(source, max_size=limit)[2]
+                self.assertEqual(webp[12:16], b"VP8X")      # the size follows, less one pixel
+                self.assertEqual(tuple(int.from_bytes(webp[at:at + 3], "little") + 1 for at in (24, 27)), size)
+        self.assertEqual(self.ktx2_size(self.card(png(199, 99)), max_size=199), (196, 100))    # would grow to 200
+        self.assertIn("4 or more", self.message(source, max_size=3))
+
     def test_quality_changes_the_size(self):
         source = self.card()
         for fmt in ("webp", "ktx2"):
