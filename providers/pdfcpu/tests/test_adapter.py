@@ -716,6 +716,30 @@ class PdfcpuTests(unittest.TestCase):
         for part in self.split_parts(source, 1):
             self.assertFalse([note for note in part.pages[0].obj.get("/Annots", []) if "/URI" not in note.get("/A", {})])
 
+    def test_split_keeps_headings_that_lead_nowhere(self):
+        source = self.pdf(4)
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            def chapter(number):
+                return pikepdf.OutlineItem(f"Chapter {number}", pikepdf.Array([pdf.pages[number - 1].obj, pikepdf.Name.Fit]))
+
+            section, inner = pikepdf.OutlineItem("Section"), pikepdf.OutlineItem("Inner")
+            section.is_closed = True
+            inner.children.append(chapter(4))
+            section.children += [chapter(1), chapter(2), inner]
+            with pdf.open_outline() as outline:
+                outline.root += [section, pikepdf.OutlineItem("Empty"), chapter(4)]
+            pdf.save()
+
+        def shape(items):
+            return [(item.title, item.is_closed, shape(item.children)) if item.children else item.title for item in items]
+
+        for part, expected in zip(self.split_parts(source, 2), (
+                [("Section", True, ["Chapter 1", "Chapter 2"])],
+                [("Section", True, [("Inner", False, ["Chapter 4"])]), "Chapter 4"])):
+            with part.open_outline() as outline:
+                self.assertEqual(shape(outline.root), expected)
+                self.assertIsNone(outline.root[0].destination)
+
     def test_split_forms_can_still_be_filled_in(self):
         source = self.pdf(4)
         with pikepdf.open(source, allow_overwriting_input=True) as pdf:

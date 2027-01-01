@@ -684,17 +684,23 @@ def _spot(places, holder, numbers):
 
 
 def _part_bookmarks(part, first, items):
-    """The bookmarks of the pages in this part. One that leads to another part goes, and the ones below move up."""
+    """The bookmarks of the pages in this part. One that leads to another part goes, and the ones below move up.
+    A heading that leads nowhere stays as long as there is something below it."""
     kept = []
-    for title, closed, spot, below in items:
+    for title, closed, leads, spot, below in items:
         below = _part_bookmarks(part, first, below)
         if spot and first <= spot[0] < first + len(part.pages):
             item = pikepdf.OutlineItem(title, pikepdf.Array([part.pages[spot[0] - first].obj, *spot[1]]))
             item.is_closed = closed
             item.children.extend(below)
             kept.append(item)
-        else:
+        elif leads or not below:
             kept.extend(below)
+        else:
+            item = pikepdf.OutlineItem(title)
+            item.is_closed = closed
+            item.children.extend(below)
+            kept.append(item)
     return kept
 
 
@@ -780,7 +786,7 @@ def _complete_split_parts(source, stage):
             numbers.setdefault(page.objgen, index)
 
         def outline(items):
-            return [(item.title, item.is_closed, _spot(places, item.obj, numbers), outline(item.children))
+            return [(item.title, item.is_closed, "/Dest" in item.obj or "/A" in item.obj, _spot(places, item.obj, numbers), outline(item.children))
                     for item in items]
 
         bookmarks = []
