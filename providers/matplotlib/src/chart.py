@@ -108,7 +108,9 @@ class Chart:
     def _kind(self, kind):
         rows, longest = len(self.table.names), max(map(len, self.table.names))
         if kind == "auto":
-            ordered = self.table.axis is not None and all(a < b for a, b in zip(self.table.axis, self.table.axis[1:]))
+            axis = self.table.axis or []
+            ordered = bool(axis) and (all(a < b for a, b in zip(axis, axis[1:]))
+                                      or self.table.dates and all(a > b for a, b in zip(axis, axis[1:])))      # the newest first, as shops and banks write it
             if ordered and rows > 2:
                 kind = "line"
             else:
@@ -364,4 +366,7 @@ def write(path, settings, out_dir, font=None):
              "skipped_columns": table.skipped}
     if table.unsure:
         props["numbers_to_check"] = [f"{cell} was read as {value:.15g}" for cell, value in table.unsure.items()]
+    if table.unsure_date:
+        cell, date = table.unsure_date
+        props["dates_to_check"] = [f"{cell} was read as {date.day} {date:%B %Y}"]
     return {"vector": {"path": out, "format": "svg", "props": props}}

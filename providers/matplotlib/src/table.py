@@ -10,7 +10,12 @@ SIGNS = "$€£¥₹₩₽₺₨"
 EMPTY = {"", "-", "–", "—", "n/a", "na", "nan", "null", "none", "#n/a"}
 NUMBER = re.compile(rf"^(?P<open>\()?(?P<minus>[-+−])?\s*(?P<before>[{SIGNS}])?\s*(?P<minus2>[-−])?(?P<digits>\d[\d.,'\s\u00a0\u202f]*|[.,]\d+)"
                     rf"(?P<power>[eE][-+]?\d+)?\s*(?P<after>[%{SIGNS}])?(?P<close>\))?$")
-DATES = ("%Y-%m-%d", "%Y/%m/%d", "%Y-%m", "%b %Y", "%B %Y")
+DATES = ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y-%m", "%b %Y", "%B %Y", "%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B %d %Y",
+         "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%b-%y", "%b-%Y", "%m/%Y")
+WEEKDAY = re.compile(r"^(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?\.?,?\s+", re.I)
+TIME = re.compile(r"(?<=\d)(?:[T\s]|,\s)\s*(?P<hour>\d{1,2}):(?P<minute>\d{2})(:(?P<second>\d{2})([.,]\d+)?)?\s*(?P<half>[ap]\.?m\.?)?"
+                  r"\s*(?P<zone>Z|UTC|GMT|[+-]\d{2}:?\d{2})?$", re.I)
+SHORT = re.compile(r"^(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})$")       # 3/4/2026, which is in March or in April
 
 
 class Stop(Exception):
@@ -111,13 +116,58 @@ def number(cell, comma=False):
     return -value if match["open"] or match["minus"] in ("-", "−") or match["minus2"] else value
 
 
-def _date(cell):
+def _date(cell, day_first=None):
+    """The date in a cell, with its time when it has one, or ValueError. day_first says what 3/4/2026 means."""
+    cell, after = WEEKDAY.sub("", cell), datetime.timedelta()
+    time = TIME.search(cell)
+    if time:
+        cell, hour, half = cell[:time.start()], int(time["hour"]), (time["half"] or "").lower()[:1]
+        if hour > 23 or half and not 1 <= hour <= 12 or int(time["minute"]) > 59:
+            raise ValueError(cell)
+        hour = hour % 12 + 12 * (half == "p") if half else hour
+        after = datetime.timedelta(hours=hour, minutes=int(time["minute"]), seconds=int(time["second"] or 0))
+    short = SHORT.match(cell)
+    if short:
+        one, mark, two, year = short.groups()
+        if day_first is None or mark == "." and len(year) == 2 and len(one + two) < 4:      # 1.2.10 is more likely a version
+            raise ValueError(cell)
+        day, month = (one, two) if day_first else (two, one)
+        return datetime.datetime.strptime(f"{day} {month} {year}", "%d %m %Y" if len(year) == 4 else "%d %m %y") + after
     for form in DATES:
         try:
-            return datetime.datetime.strptime(cell, form)
+            return datetime.datetime.strptime(cell, form) + after
         except ValueError:
             pass
     raise ValueError(cell)
+
+
+def _in_order(values):
+    """Whether the values only go up, or only down."""
+    pairs = list(zip(values, values[1:]))
+    return all(a < b for a, b in pairs) or all(a > b for a, b in pairs)
+
+
+def dates(cells, separator):
+    """(the dates, or None when one of the cells is no date; a date that could be read both ways, or None).
+
+    The whole column decides between 3/4/2026 in March and in April: a 13 can only be a day. If that does not help, the reading
+    that puts the rows in order does, then the mark between the numbers, and then the separator, as for the decimal comma.
+    """
+    if len(cells) > 1 and all(re.fullmatch(r"(19|20)\d{6}", cell) for cell in cells):         # 20260304, as web statistics write it
+        return _all(lambda cell: datetime.datetime.strptime(cell, "%Y%m%d"), cells), None
+    found = {day_first: _all(lambda cell: _date(cell, day_first), cells) for day_first in (False, True)}
+    found = {day_first: values for day_first, values in found.items() if values}
+    if not found:
+        return None, None
+    if len(found) == 1 or found[False] == found[True]:
+        return next(iter(found.values())), None
+    ordered = [day_first for day_first, values in found.items() if _in_order(values)]
+    if len(ordered) == 1 and len(cells) > 2:
+        return found[ordered[0]], None
+    at = next(i for i, (one, two) in enumerate(zip(found[False], found[True])) if one != two)
+    if "." in WEEKDAY.sub("", cells[at])[:3]:
+        return found[True], None
+    return found[separator == ";"], at
 
 
 def _all(convert, cells):
@@ -151,7 +201,8 @@ class Table:
         if not body:
             raise Stop("table.empty", "the table has headings and no rows", "add at least one row with numbers")
         self.heading, self.names = head[0], [row[0] for row in body]
-        self.axis = _all(_date, self.names) if all(self.names) else None
+        self.axis, at = dates(self.names, separator) if all(self.names) else (None, None)
+        self.unsure_date = None if at is None else (self.names[at], self.axis[at])
         self.dates = self.axis is not None
         if not self.dates:
             values = _all(convert, self.names)

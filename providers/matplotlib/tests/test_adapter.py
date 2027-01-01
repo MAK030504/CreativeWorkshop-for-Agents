@@ -108,6 +108,31 @@ class TableTests(Files):
         self.assertEqual(self.table("y,n\n2001,1\n2005,2\n").axis, [2001, 2005])
         self.assertIsNone(self.table("a,n\nx,1\n3,2\n").axis)
 
+    def test_dates_as_spreadsheets_and_statistics_write_them(self):
+        for cells in (("3/14/2026", "3/15/2026"), ("14.03.2026", "15.03.2026"), ("14/3/26", "15/3/26"), ("14-03-2026", "15-03-2026"), ("20260314", "20260315"),
+                      ("2026-03-14 00:00:00", "2026-03-15 00:00"), ("2026-03-14T00:00:00.000Z", "2026-03-15T00:00:00+01:00"), ("3/14/2026 12:00 AM", "3/15/2026 12:00 AM"),
+                      ("Mar 14, 2026", "March 15, 2026"), ("14 Mar 2026", "15 March 2026"), ("14-Mar-26", "15-Mar-2026"), ("Saturday, March 14, 2026", "Sun, 15 Mar 2026")):
+            with self.subTest(cells):
+                table = self.table("d\tn\n" + "".join(f"{cell}\t{n}\n" for n, cell in enumerate(cells)))
+                self.assertEqual([f"{date:%Y-%m-%d %H:%M}" for date in table.axis], ["2026-03-14 00:00", "2026-03-15 00:00"])
+                self.assertTrue(table.dates and table.unsure_date is None)
+        self.assertEqual(self.table("d,n\n2026-03-14 3:30 pm,1\n").axis[0].hour, 15)
+        for cells in (("1.2.10", "1.2.11"), ("20260314", "20261399"), ("3/14/2026", "14/3/2026"), ("2026-03-14 25:00", "2026-03-15 10:00"), ("May", "June")):
+            with self.subTest(cells):
+                self.assertFalse(self.table("d,n\n" + "".join(f"{cell},1\n" for cell in cells)).dates)
+
+    def test_tells_days_from_months(self):
+        def months(*cells, separator=","):
+            table = self.table(f"d{separator}n\n" + "".join(f"{cell}{separator}1\n" for cell in cells))
+            return [date.month for date in table.axis], table.unsure_date and table.unsure_date[0]
+
+        self.assertEqual(months("1/2/2026", "2/2/2026", "13/2/2026"), ([2, 2, 2], None))
+        self.assertEqual(months("1/2/2026", "1/13/2026"), ([1, 1], None))
+        self.assertEqual(months("11/1/2026", "12/1/2026", "1/2/2026", "2/2/2026"), ([1, 1, 2, 2], None))       # only these days go up
+        self.assertEqual(months("05.05.2026", "01.06.2026"), ([5, 6], None))
+        self.assertEqual(months("5/5/2026", "1/6/2026"), ([5, 1], "1/6/2026"))
+        self.assertEqual(months("5/5/2026", "1/6/2026", separator=";"), ([5, 6], "1/6/2026"))
+
     def test_chooses_columns(self):
         self.assertEqual(list(self.table(SALES, "2025").series), ["2025"])
         self.assertIn("2024, 2025", self.stops("setting.invalid", self.table, SALES, "2030"))
@@ -199,6 +224,15 @@ class ChartTests(Files):
     def test_dates_keep_their_distance(self):
         x = self.chart("d,n\n2026-01-01,1\n2026-01-02,2\n2026-03-01,3\n").axes.lines[0].get_xdata(orig=False)
         self.assertEqual([x[1] - x[0], x[2] - x[1]], [1, 58])
+
+    def test_a_table_with_the_newest_date_first_is_a_line(self):
+        made = self.chart("d,n\n3/15/2026,3\n3/14/2026,2\n3/13/2026,1\n")
+        self.assertEqual((made.kind, list(made.axes.lines[0].get_ydata())), ("line", [1, 2, 3]))
+
+    def test_says_how_it_read_a_date_that_could_be_two(self):
+        path = self.file("d,n\n3/4/2026,1\n4/4/2026,2\n")
+        props = chart.write(path, {}, os.path.dirname(path))["vector"]["props"]
+        self.assertEqual(props["dates_to_check"], ["3/4/2026 was read as 4 March 2026"])
 
     def test_unsorted_dates_are_drawn_in_order(self):
         made = self.chart("d,n\n2026-02-01,2\n2026-01-01,1\n", type="line")
