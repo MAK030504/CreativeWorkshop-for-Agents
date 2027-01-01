@@ -128,6 +128,24 @@ class TestWithoutModels(Case):
         with mock.patch.object(objects, "find", return_value=found):
             self.assertEqual(self.select("image.segment.text")[0].getpixel((10, 50)), 255)
 
+    def test_a_selection_that_nobody_can_see_is_not_a_cutout(self):
+        picture = Image.new("RGBA", (200, 100), (10, 200, 30, 255))
+        picture.paste((0, 0, 0, 0), (0, 0, 50, 100))
+        picture.save(self.photo)
+        found = [("person", 0.9, [0.0, 0.0, 50.0, 100.0])]
+        for columns in (50, 51):
+            strength = np.full((100, 200), -9.0, np.float32)
+            strength[:, :columns] = 9
+            for name in ("image.segment.text", "image.segment.prompt"):
+                for invert in (False, True):
+                    with self.subTest(columns=columns, name=name, invert=invert), \
+                            mock.patch.object(objects, "find", return_value=found), \
+                            mock.patch.object(objects, "_select", return_value=strength):
+                        if columns == 50:
+                            self.stops("nothing-selected", self.run_block, name, invert=invert)
+                        else:
+                            self.assertEqual(self.mask(name, invert=invert).sum(), 14900 if invert else 100)
+
     def test_the_see_through_shade_of_a_sixteen_bit_picture_stays_out(self):
         Image.fromarray(np.tile(np.array([32768, 32769], np.uint16), (100, 100))).save(self.photo, transparency=32768)
         flat, _, alpha, _ = objects.open_picture(self.photo)

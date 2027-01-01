@@ -187,6 +187,12 @@ def _select(picture, files, extent="auto", several_guesses=True, points=None, la
         return processor.post_process_masks([best], [[picture.height, picture.width]], binarize=False)[0][0, 0].float().numpy()
 
 
+def _shows_something(strength, alpha):
+    """Whether any selected pixel can be seen. The models also find things in parts that are fully transparent."""
+    chosen = strength > 0
+    return bool((chosen if alpha is None else chosen & (np.asarray(alpha) > 0)).any())
+
+
 def _save(opened, strength, settings, output_dir):
     _, colours, alpha, profile = opened
     if settings.get("invert"):
@@ -228,7 +234,7 @@ def segment_prompt(source, settings, output_dir, files):
     strength = _select(picture, files, settings["extent"], several_guesses=not exact,
                        points=points + left_out, labels=[1] * len(points) + [0] * len(left_out),
                        boxes=[box] if box else None)
-    if not (strength > 0).any():
+    if not _shows_something(strength, opened[2]):
         raise Stop("nothing-selected", "nothing was found at that place",
                    "click nearer to the middle of the object, or draw a box around it")
     return _save(opened, strength, settings, output_dir)
@@ -243,7 +249,7 @@ def segment_text(source, settings, output_dir, files):
                    "use a simpler name or lower the confidence, or select it by its place with "
                    "image.segment.prompt")
     strength = _select(opened[0], files, boxes=[box for _, _, box in found])
-    if not (strength > 0).any():
+    if not _shows_something(strength, opened[2]):
         raise Stop("nothing-selected", f"the picture seems to have {', '.join(dict.fromkeys(name for name, _, _ in found))}, "
                    "but nothing could be cut out there",
                    "select it by its place with image.segment.prompt, or use a larger picture")
