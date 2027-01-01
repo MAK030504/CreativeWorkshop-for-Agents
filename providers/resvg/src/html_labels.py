@@ -283,25 +283,26 @@ def _write(parent, runs, **place):
 
 
 def _split(runs):
-    """The words of a line, each as runs: a word can be half bold."""
-    words, fresh = [], True
+    """The words of a line as (the spaces before it, its runs): a word can be half bold."""
+    words, spaces, fresh = [], "", True
     for text, style in runs:
         for piece in re.findall(r" +|[^ ]+", text):
             if piece[0] == " ":
-                fresh = True
+                spaces, fresh = spaces + piece, True
             elif fresh:
-                words.append([(piece, style)])
-                fresh = False
+                words.append((spaces, [(piece, style)]))
+                spaces, fresh = "", False
             else:
-                words[-1].append((piece, style))
+                words[-1][1].append((piece, style))
     return words
 
 
-def _joined(words):
+def _joined(words, first=True):
+    """The words with the spaces between them. Those before the first one count only where the line was not broken."""
     runs = []
-    for number, word in enumerate(words):
-        if number:
-            word = [(" " + word[0][0], word[0][1]), *word[1:]]
+    for number, (spaces, word) in enumerate(words):
+        if number or first:
+            word = [(spaces + word[0][0], word[0][1]), *word[1:]]
         for text, style in word:
             if runs and runs[-1][1] is style:
                 runs[-1] = (runs[-1][0] + text, style)
@@ -332,12 +333,12 @@ def _break(lines, measure):
         space = widths[first + len(words)] - widths[first + len(words) + 1]
         made, start = [], 0
         for index in range(1, len(words)):
-            before = ends[start - 1] + space if start else 0.0
+            before = ends[start - 1] + space * len(words[start][0]) if start else 0.0
             # Another font than the one the label was measured with can be a little wider.
             if ends[index] - before > room * 1.02:
-                made.append(_joined(words[start:index]))
+                made.append(_joined(words[start:index], not start))
                 start = index
-        result.append([*made, _joined(words[start:])])
+        result.append([*made, _joined(words[start:], not start)])
     return result
 
 

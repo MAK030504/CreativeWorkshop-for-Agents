@@ -270,6 +270,23 @@ class ResvgTests(unittest.TestCase):
         self.assertEqual([a[4] < b[4] for a, b in zip(lines, lines[1:])], [True] * (len(lines) - 1))
         self.assertEqual(len(self.boxes(self.labels(label.format("white-space:nowrap")))), 1)
 
+    def test_spaces_that_a_label_keeps(self):
+        def widths(words, style, room=300):
+            label = f'<foreignObject width="{room}" height="90"><div H style="white-space:{style}">{words}</div></foreignObject>'
+            return [right - left for _, left, _, right, _ in self.boxes(self.labels(label))]
+
+        close, far = widths("a b", "normal"), widths("a b", "pre")
+        self.assertEqual(close, far)
+        self.assertEqual(widths("a    b", "normal"), close)
+        for style in ("pre-wrap", "break-spaces"):
+            with self.subTest(style):
+                self.assertEqual(widths("a b", style), close)
+                self.assertEqual(widths("a    b", style), widths("a    b", "pre"))
+                self.assertGreater(widths("a    b", style)[0], close[0] + 8)
+                # a line that is broken at the spaces starts with its word
+                self.assertEqual(widths("word    word", style, 50), widths("word", style) * 2)
+                self.assertEqual(widths("a  <b>b</b>", style), widths("a  <b>b</b>", "pre"))
+
     def test_lines_styles_and_places_of_labels(self):
         out = self.labels("""<foreignObject width="200" height="100"><div H style="display:flex;align-items:center;justify-content:center">
             <span>one <b>two</b></span></div></foreignObject>""")
