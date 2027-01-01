@@ -130,6 +130,26 @@ class Pdf2DocxTests(unittest.TestCase):
                     self.assertIn("https://example.com", [r.target_ref for r in document.part.rels.values() if r.is_external])
                     self.assertEqual(document.sections[0].page_width.pt, 670 if cropped else 700)
 
+    def test_keeps_links_written_inside_the_list_of_a_turned_page(self):
+        for rotation in (0, 90, 180, 270):
+            for words in (True, False):
+                with self.subTest(rotation=rotation, words=words):
+                    def draw(pdf):
+                        page = pdf.new_page(width=400, height=500)
+                        page.set_rotation(rotation)
+                        spot = fitz.Rect(60, 80, 200, 110) * page.derotation_matrix
+                        if words:
+                            page.insert_text(fitz.Point(64, 100) * page.derotation_matrix, "Workshop", rotate=rotation)
+                        page.draw_rect(fitz.Rect(60, 200, 200, 300) * page.derotation_matrix, fill=(1, 0, 0))
+                        rect = (spot.x0, 500 - spot.y1, spot.x1, 500 - spot.y0)
+                        pdf.xref_set_key(page.xref, "Annots", "[<</Type/Annot/Subtype/Link/Rect[%g %g %g %g]"
+                                         "/A<</S/URI/URI(https://example.com)>>>>]" % rect)
+                    document = self.convert(draw)
+                    text = "".join(p.text for p in document.paragraphs).strip()
+                    self.assertEqual(text, "Workshop" if words else "")
+                    targets = [r.target_ref for r in document.part.rels.values() if r.is_external]
+                    self.assertEqual(targets, ["https://example.com"] if words else [])
+
     def test_keeps_table_headings_that_read_downwards(self):
         def draw(pdf):
             page = pdf.new_page()

@@ -254,17 +254,21 @@ def _lay_flat(doc, numbers):
     turned = [number for number in numbers if doc[number].rotation]
     if any(next(doc[number].annots(), None) or next(doc[number].widgets(), None) for number in turned):
         doc.bake()      # notes and form fields become part of the page, and turn with it
+    pdf = fitz.mupdf.pdf_document_from_fz_document(doc.this)
     for number in turned:
         page = doc[number]
         crop, top = page.cropbox, page.mediabox.y1      # the crop box counts from the top of the media box
         wide, high = crop.width, crop.height
         turn = {90: (0, -1, 1, 0, 0, wide), 180: (-1, 0, 0, -1, wide, high), 270: (0, 1, -1, 0, high, 0)}[page.rotation]
         matrix = fitz.Matrix(1, 0, 0, 1, -crop.x0, crop.y1 - top) * fitz.Matrix(turn)
-        for xref, *_ in page.annot_xrefs():
-            kind, rect = doc.xref_get_key(xref, "Rect")
-            if kind == "array":
-                moved = fitz.Rect([float(side) for side in rect.strip("[]").split()]) * matrix
-                doc.xref_set_key(xref, "Rect", "[%g %g %g %g]" % tuple(moved))
+        # Links can be objects of their own or stand in the list itself, so go through the list.
+        notes = fitz.mupdf.pdf_dict_gets(fitz.mupdf.pdf_lookup_page_obj(pdf, number), "Annots")
+        for place in range(fitz.mupdf.pdf_array_len(notes)):
+            note = fitz.mupdf.pdf_array_get(notes, place)
+            sides = fitz.mupdf.pdf_dict_gets(note, "Rect")
+            if fitz.mupdf.pdf_array_len(sides) == 4:
+                moved = fitz.Rect([fitz.mupdf.pdf_array_get_real(sides, side) for side in range(4)]) * matrix
+                fitz.mupdf.pdf_dict_puts(note, "Rect", fitz.mupdf.pdf_new_rect(pdf, fitz.mupdf.FzRect(*moved)))
         width, height = page.rect.width, page.rect.height
         contents = doc.get_new_xref()
         doc.update_object(contents, "<<>>")
