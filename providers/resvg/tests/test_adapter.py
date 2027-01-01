@@ -270,6 +270,15 @@ class ResvgTests(unittest.TestCase):
         self.assertEqual([a[4] < b[4] for a, b in zip(lines, lines[1:])], [True] * (len(lines) - 1))
         self.assertEqual(len(self.boxes(self.labels(label.format("white-space:nowrap")))), 1)
 
+    def test_rules_for_svg_text_do_not_move_a_label(self):
+        label = """<style>{}</style><g class="label"><foreignObject x="120" width="150" height="24">
+                   <div H style="font-size:16px;text-align:{}">Workshop</div></foreignObject></g>"""
+        for align in ("left", "center", "right"):
+            as_written = self.boxes(self.labels(label.format("", align)))
+            for rule in ("text-anchor:start", "text-anchor:middle", "text-anchor:end", "dominant-baseline:central"):
+                with self.subTest(align=align, rule=rule):
+                    self.assertEqual(self.boxes(self.labels(label.format(f".label text {{ {rule} }}", align))), as_written)
+
     def test_spaces_that_a_label_keeps(self):
         def widths(words, style, room=300):
             label = f'<foreignObject width="{room}" height="90"><div H style="white-space:{style}">{words}</div></foreignObject>'

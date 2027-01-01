@@ -268,9 +268,10 @@ class _Label:
         return self.lines
 
 
-def _write(parent, runs, **place):
+def _write(parent, runs, anchor="start", **place):
     """One line of SVG text. Its look is in the style attribute, which wins over rules such as `.label text {fill: …}`."""
-    text = ET.SubElement(parent, f"{SVG}text", {**place, "{http://www.w3.org/XML/1998/namespace}space": "preserve"})
+    text = ET.SubElement(parent, f"{SVG}text", {
+        **place, "style": f"text-anchor:{anchor};dominant-baseline:auto;baseline-shift:baseline", "{http://www.w3.org/XML/1998/namespace}space": "preserve"})
     for words, style in runs:
         look = {"fill": style["color"], "stroke": "none", "font-size": f"{style['font-size']:g}px"}
         for key in ("font-family", "font-weight", "font-style"):
@@ -413,7 +414,7 @@ def draw(root, read_rules, measure):
             across, anchor = {"center": (width / 2, "middle"), "right": (width, "end")}.get(align, (0, "start"))
             size = max((style["font-size"] for _, style in runs), default=0)
             if runs:        # letters stand 0.35 of their size below the middle of the line
-                _write(element, runs, x=f"{x + across:g}", y=f"{top + tall / 2 + 0.35 * size:g}", **{"text-anchor": anchor})
+                _write(element, runs, x=f"{x + across:g}", y=f"{top + tall / 2 + 0.35 * size:g}", anchor=anchor)
             top += tall
     return sum(bool(lines) for _, _, lines, _ in labels), sorted(left_out)
 
