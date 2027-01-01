@@ -2,6 +2,7 @@
 marks of JPEG compression and SCUNet removes noise."""
 import json
 import os
+import shutil
 import sys
 
 # PyTorch calls getpass.getuser during import. The isolated Windows environment
@@ -178,9 +179,21 @@ def _several_frames(image):
         image.seek(0)
 
 
+def _print_size(image):
+    """The pixels per inch of the picture as it is shown, or None when the file does not say."""
+    try:
+        across, down = (float(n) for n in image.info["dpi"])
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    if not (1 < across < 65536 and 1 < down < 65536):       # 0 or 1 stands for "unknown" in many files
+        return None
+    return (down, across) if image.getexif().get(0x0112, 1) in (5, 6, 7, 8) else (across, down)
+
+
 def _open(path, done, check):
-    """The upright picture, its file type, colour profile and camera data. check(width, height) may refuse its size."""
-    with Image.open(path) as image:
+    """The upright picture, its file type, colour profile, print size and camera data. check(width, height) may refuse its size."""
+    # Reading via a stream avoids a second rotation of memory-mapped 16-bit TIFFs.
+    with open(path, "rb") as stream, Image.open(stream) as image:
         if _several_frames(image):
             if image.format == "MPO":
                 raise Refusal(f"this file holds several views, such as the two of a stereo photo, and only one can be {done}",
@@ -188,6 +201,7 @@ def _open(path, done, check):
             raise Refusal(f"this is an animation with {image.n_frames} frames, and only a still picture can be {done}",
                           f"take the frames out with image.animated.extract-frames; each frame can then be {done}")
         check(*image.size)
+        dpi = _print_size(image)        # asked before loading, which can drop the camera orientation of a TIFF
         image.load()
         kind = "JPEG" if image.format == "MPO" else image.format
         icc = image.info.get("icc_profile")
@@ -195,10 +209,10 @@ def _open(path, done, check):
         exif = image.getexif()
     if image.mode == "CMYK":          # the colours are converted, so its CMYK profile no longer applies
         icc = None
-    return image, kind, icc, exif
+    return image, kind, icc, dpi, exif
 
 
-def _save(picture, name, kind, icc, exif, folder, **props):
+def _save(picture, name, kind, icc, dpi, exif, folder, **props):
     kind = kind if kind in SAVE else "PNG"
     if kind == "JPEG" and picture.mode not in ("L", "RGB"):
         kind = "PNG"
@@ -207,6 +221,8 @@ def _save(picture, name, kind, icc, exif, folder, **props):
     extra = {"quality": 95, "subsampling": 0} if kind == "JPEG" else {"lossless": True} if kind == "WEBP" else {}
     if icc:
         extra["icc_profile"] = icc
+    if dpi:
+        extra["dpi"] = dpi
     if exif and kind in ("JPEG", "PNG", "WEBP", "TIFF"):
         extra["exif"] = exif
     out = os.path.join(folder, f"{name}.{SAVE[kind]}")
@@ -229,13 +245,13 @@ def upscale(params):
                           f"{MAX_SIDE} pixels a side and {MAX_PIXELS // 1_000_000} megapixels this utility makes",
                           "use a smaller scale, or crop the picture first")
 
-    image, kind, icc, exif = _open(params["inputs"]["image"]["path"], "upscaled", check)
+    image, kind, icc, dpi, exif = _open(params["inputs"]["image"]["path"], "upscaled", check)
     size = (image.width * scale, image.height * scale)
     colour, alpha, mode = _layers(image)
     colour = _upscale(colour, scale=scale)
     if alpha is not None:   # bilinear: Lanczos would leave a faint haze over fully transparent areas
         alpha = _resize(alpha[..., None], size, Image.Resampling.BILINEAR)[..., 0]
-    return _save(_assemble(colour, alpha, mode), "upscaled", kind, icc, exif, params["output_dir"], scale=scale)
+    return _save(_assemble(colour, alpha, mode), "upscaled", kind, icc, dpi, exif, params["output_dir"], scale=scale)
 
 
 def _cleanable(width, height):
@@ -248,14 +264,14 @@ def remove_compression(params):
     strength = (params.get("settings") or {}).get("strength", "auto")
     if strength != "auto" and strength not in QUALITY:
         raise ValueError("Choose a strength of auto, light, medium or strong")
-    image, kind, icc, exif = _open(params["inputs"]["image"]["path"], "cleaned", _cleanable)
+    image, kind, icc, dpi, exif = _open(params["inputs"]["image"]["path"], "cleaned", _cleanable)
     colour, alpha, mode = _layers(image)
     net = _model(JPEG_MODEL, scale=1).model    # the network itself: spandrel's wrapper hides the quality
     found = _jpeg_quality(colour, net)
     # One quality for the whole picture. Left alone, each tile would guess its own and neighbours could differ.
     quality = torch.tensor([[1 - (found if strength == "auto" else QUALITY[strength]) / 100]], dtype=torch.float32)
     colour = _clean(colour, lambda tile: net(tile, quality)[0])
-    return _save(_assemble(colour, alpha, mode), "cleaned", kind, icc, exif, params["output_dir"],
+    return _save(_assemble(colour, alpha, mode), "cleaned", kind, icc, dpi, exif, params["output_dir"],
                  found_quality=round(found))
 
 
@@ -263,10 +279,16 @@ def remove_noise(params):
     strength = float((params.get("settings") or {}).get("strength", 1))
     if not 0 <= strength <= 1:
         raise ValueError("Choose a strength from 0 to 1")
-    image, kind, icc, exif = _open(params["inputs"]["image"]["path"], "cleaned", _cleanable)
+    image, kind, icc, dpi, exif = _open(params["inputs"]["image"]["path"], "cleaned", _cleanable)
+    if strength == 0 and kind in SAVE:      # saving a JPEG again would change it
+        out = os.path.join(params["output_dir"], f"denoised.{SAVE[kind]}")
+        shutil.copyfile(params["inputs"]["image"]["path"], out)
+        return {"outputs": {"image": {"path": out, "format": SAVE[kind],
+                                      "props": {"width": image.width, "height": image.height, "mode": image.mode}}}}
     colour, alpha, mode = _layers(image)
-    colour = colour + strength * (_clean(colour, _model(NOISE_MODEL, scale=1)) - colour)
-    return _save(_assemble(colour, alpha, mode), "denoised", kind, icc, exif, params["output_dir"])
+    if strength:
+        colour = colour + strength * (_clean(colour, _model(NOISE_MODEL, scale=1)) - colour)
+    return _save(_assemble(colour, alpha, mode), "denoised", kind, icc, dpi, exif, params["output_dir"])
 
 
 HANDLERS = {"image.enhance.upscale@1": upscale, "image.restore.compression-artifacts@1": remove_compression,

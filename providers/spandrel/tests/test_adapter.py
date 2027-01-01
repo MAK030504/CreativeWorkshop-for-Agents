@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -147,6 +148,22 @@ class SpandrelTests(unittest.TestCase):
             self.assertNotEqual(upscaled.getexif().get(0x0112), 6)
         self.assertEqual(self.upscale(webp, scale=2)["result"]["outputs"]["image"]["format"], "webp")
 
+    def test_rotated_uncompressed_gray_tiff_keeps_its_print_shape(self):
+        gray = Image.fromarray(np.tile(np.linspace(0, 65535, 20), (12, 1)).astype(np.uint16))
+        exif = Image.Exif()
+        exif[274] = 6
+        path = self.save("gray.tif", gray, exif=exif, dpi=(300, 150))
+        with Image.open(self.upscale(path, scale=2)["result"]["outputs"]["image"]["path"]) as im:
+            self.assertEqual(im.size, (24, 40))
+            self.assertEqual([round(float(n)) for n in im.info["dpi"]], [150, 300])
+
+    def test_keeps_the_print_resolution(self):
+        photo = Image.open(TEXT).convert("RGB").crop((0, 0, 20, 10))
+        for name in ("photo.jpg", "photo.png", "photo.tif"):
+            path = self.save(name, photo, dpi=(300, 300))
+            with Image.open(self.upscale(path, scale=2)["result"]["outputs"]["image"]["path"]) as upscaled:
+                self.assertEqual([round(float(n)) for n in upscaled.info["dpi"]], [300, 300], name)
+
     def test_the_same_picture_gives_the_same_file(self):
         path = self.save("photo.png", Image.open(TEXT).convert("RGB").crop((40, 20, 72, 44)))
         files = []
@@ -216,6 +233,28 @@ class SpandrelTests(unittest.TestCase):
                     self.assertEqual(after.tobytes(), noisy.tobytes())
         self.assertGreater(scores[1], scores[0] + 3, scores)
         self.assertGreater(scores[2], scores[1] + 3, scores)
+
+    def test_no_strength_changes_nothing(self):
+        rng = np.random.default_rng(5)
+        grain = Image.fromarray(rng.integers(0, 256, (256, 256, 3), dtype=np.uint8))
+        for name, options in (("grain.jpg", {"quality": 84, "dpi": (300, 300)}), ("grain.png", {}), ("grain.webp", {"quality": 60})):
+            with self.subTest(name), mock.patch.object(adapter, "_model", side_effect=AssertionError("not needed")):
+                path, folder = self.save(name, grain, **options), tempfile.mkdtemp(dir=self.tmp)
+                image = adapter.remove_noise({"inputs": {"image": {"path": path}}, "settings": {"strength": 0},
+                                              "output_dir": folder})["outputs"]["image"]
+                with open(path, "rb") as before, open(image["path"], "rb") as after:
+                    self.assertEqual(before.read(), after.read())
+                self.assertEqual((image["format"], image["props"]["width"]), (name.split(".")[1], 256))
+        cut = os.path.join(self.tmp, "cut.jpg")
+        with open(os.path.join(self.tmp, "grain.jpg"), "rb") as f, open(cut, "wb") as out:
+            out.write(f.read(4000))
+        self.assertEqual(self.clean("denoise", cut, strength=0)["code"], "provider.failed")     # still has to be a picture
+
+    def test_cleaning_keeps_the_print_size(self):
+        path = self.save("scan.jpg", Image.new("L", (24, 16), 90), dpi=(300, 300))
+        for utility in ("compression-artifacts", "denoise"):
+            with self.subTest(utility), Image.open(self.clean(utility, path)["path"]) as after:
+                self.assertEqual(tuple(round(float(n)) for n in after.info["dpi"]), (300, 300))
 
     def test_cleaning_tiles_join_without_seams(self):
         rng = np.random.default_rng(7)
