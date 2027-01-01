@@ -138,7 +138,10 @@ class _Drawing:
     def holds_canvas(self, points):
         """Whether a rectangle with these corners is upright and reaches every edge of the canvas."""
         xs, ys = ([round(point[axis], 2) for point in points] for axis in (0, 1))
-        upright = len(set(xs)) == 2 and len(set(ys)) == 2
+        corners = list(zip(xs, ys))
+        # Four different corners, each straight across or down from the one before: the same four can also make an hourglass.
+        upright = (len(set(xs)) == len(set(ys)) == 2 and len(set(corners)) == 4
+                   and all(x == x0 or y == y0 for (x0, y0), (x, y) in zip(corners, corners[1:] + corners[:1])))
         return upright and min(xs) <= 0.01 and min(ys) <= 0.01 and max(xs) >= self.right - 0.01 and max(ys) >= self.bottom - 0.01
 
     def layer(self, kind, **more):

@@ -451,6 +451,13 @@ class LottieTests(unittest.TestCase):
             with self.subTest(size=size, clip=clip):
                 self.assertEqual(len(self.convert(drawing.format(*clip), size=size)[0]["layers"]), layers)
 
+    def test_a_clip_with_the_corners_of_the_canvas_is_not_always_the_canvas(self):
+        drawing = '<clipPath id="c"><path d="{}"/></clipPath><rect width="30" height="30" fill="#f00" clip-path="url(#c)"/>'
+        for path, layers in (("M0 0L24 0L24 24L0 24Z", 1), ("M0 24L24 24L24 0L0 0Z", 1), ("M0 0L24 24L24 0L0 24Z", 2),
+                             ("M0 0L24 24L0 24L24 0Z", 2), ("M0 0L24 0L24 24L24 0Z", 2)):
+            with self.subTest(path):
+                self.assertEqual(len(self.convert(drawing.format(path), size=(24, 24))[0]["layers"]), layers)
+
     def test_what_is_left_out_is_named(self):
         for word, body in {
             "filter": '<filter id="f"><feGaussianBlur stdDeviation="2"/></filter><rect width="9" height="9" filter="url(#f)"/>',
