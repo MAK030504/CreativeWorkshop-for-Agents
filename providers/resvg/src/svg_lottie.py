@@ -26,7 +26,8 @@ def write(svg, seconds, fps):
 class _Drawing:
     def __init__(self, root, frames, fps):
         self.root, self.frames, self.fps = root, frames, fps
-        self.width, self.height = (max(1, math.ceil(float(root.get(side)) - 0.01)) for side in ("width", "height"))
+        self.right, self.bottom = (float(root.get(side)) for side in ("width", "height"))
+        self.width, self.height = (max(1, math.ceil(side - 0.01)) for side in (self.right, self.bottom))
         self.named = {part.get("id"): part for part in root.iter() if part.get("id")}
         self.assets, self.lost = [], {}
 
@@ -138,7 +139,7 @@ class _Drawing:
         """Whether a rectangle with these corners is upright and reaches every edge of the canvas."""
         xs, ys = ([round(point[axis], 2) for point in points] for axis in (0, 1))
         upright = len(set(xs)) == 2 and len(set(ys)) == 2
-        return upright and min(xs) <= 0.01 and min(ys) <= 0.01 and max(xs) >= self.width - 1 and max(ys) >= self.height - 1
+        return upright and min(xs) <= 0.01 and min(ys) <= 0.01 and max(xs) >= self.right - 0.01 and max(ys) >= self.bottom - 0.01
 
     def layer(self, kind, **more):
         still = {"o": 100, "r": 0, "p": [0, 0, 0], "a": [0, 0, 0], "s": [100, 100, 100]}
