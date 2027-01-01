@@ -81,12 +81,36 @@ class TestArrange(unittest.TestCase):
         self.assertEqual(self.arrange(*found, most=1).max(), 1)
         self.assertIsNone(self.arrange(found[2], minimum=1))
 
+    def test_a_part_that_is_left_out_stays_with_its_whole(self):
+        whole, part = block(0, 0, 100, 100), block(20, 20, 40, 40)
+        self.assertEqual(np.bincount(self.arrange(whole, part).ravel()).tolist(), [10000, 9600, 400])
+        for name, found, limits in (("most", (whole, part), {"most": 1}), ("minimum_size", (whole, block(20, 20, 23, 23)), {"minimum": 1})):
+            with self.subTest(name):
+                np.testing.assert_array_equal(self.arrange(*found, **limits), whole)
+
+    def test_a_part_goes_to_the_nearest_whole_that_is_kept(self):
+        person, jacket, badge = block(0, 0, 100, 100), block(0, 0, 60, 100), block(20, 20, 40, 40)
+        grid = self.arrange(person, jacket, badge, most=2)
+        self.assertEqual((grid[30, 30], grid[10, 10], grid[10, 80], grid.max()), (1, 1, 2, 2))      # the jacket is the largest to see
+        np.testing.assert_array_equal(self.arrange(person, jacket, badge, most=1), person)
+        # a part that sticks out of its whole leaves nothing of itself outside
+        np.testing.assert_array_equal(self.arrange(person, block(90, 20, 102, 40), most=1), person)
+
+    def test_one_object_is_the_whole_even_when_its_parts_cover_most_of_it(self):
+        person, top, bottom = block(0, 0, 100, 100), block(0, 0, 100, 55), block(0, 57, 100, 100)
+        np.testing.assert_array_equal(self.arrange(person, top, bottom, most=1), person)
+
+    def test_what_is_left_of_a_covered_part_goes_to_its_whole(self):
+        person, jacket, shirt = block(0, 0, 100, 100), block(0, 0, 60, 60), block(0, 0, 60, 47)     # 780 pixels are left of the jacket
+        grid = self.arrange(person, jacket, shirt, minimum=5)
+        self.assertEqual((grid[55, 30], grid[90, 90], grid[10, 10], grid.max()), (1, 1, 2, 2))
+
     def test_numbers_follow_the_visible_size(self):
         grid = self.arrange(block(0, 0, 100, 100), block(0, 0, 100, 70))      # 3000 pixels are left of the whole
         self.assertEqual((grid[10, 10], grid[90, 10]), (1, 2))
 
     def test_more_finds_than_numbers(self):
-        found = [block(x * 4, y * 4, x * 4 + 3, y * 4 + 3, (400, 400)) for x in range(20) for y in range(20)]
+        found = [block(x * 16, y * 16, x * 16 + 12, y * 16 + 12, (400, 400)) for x in range(20) for y in range(20)]
         self.assertEqual(self.arrange(*found).max(), 255)
 
     def test_stray_pixels_join_their_surroundings(self):

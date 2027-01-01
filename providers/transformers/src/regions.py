@@ -88,14 +88,31 @@ def arrange(found, detail, minimum_share, most):
         kept.append((mask, area))
     if not kept:
         return None
-    grid = np.zeros(kept[0][0].shape, np.int32)
-    for number, (mask, _) in enumerate(kept, 1):       # largest first, so that a part lies on top of its whole
+    smallest = max(1, minimum_share / 100 * kept[0][0].size)
+    # A part is never larger than its whole, so the limits leave out parts first. They are not drawn at all, and so
+    # their pixels stay with the smallest whole around them that is kept.
+    kept = [mask for mask, area in kept if area >= smallest][:most]
+    if not kept:
+        return None
+    grid = np.zeros(kept[0].shape, np.int32)
+    for number, mask in enumerate(kept, 1):         # largest first, so that a part lies on top of its whole
         grid[mask] = number
     grid = _without_crumbs(grid)
-    areas = np.bincount(grid.ravel(), minlength=len(kept) + 1)
-    smallest = max(1, minimum_share / 100 * grid.size)
+    # Parts can cover nearly all of what they lie on. Too little of it is left to return, so that goes to what is below.
+    kept = dict(enumerate(kept, 1))
+    for number in sorted(kept, reverse=True):
+        left = np.flatnonzero(grid == number)
+        if len(left) >= smallest:
+            continue
+        del kept[number]
+        grid.flat[left] = 0
+        for below in range(number - 1, 0, -1):      # the larger ones, which are all still there
+            covered = kept[below].flat[left]
+            grid.flat[left[covered]] = below
+            left = left[~covered]
+    areas = np.bincount(grid.ravel())
     # What is left of a whole can be less than one of its parts, so the order is decided again.
-    order = [number for number in np.argsort(-areas, kind="stable") if number and areas[number] >= smallest][:most]
+    order = [number for number in np.argsort(-areas, kind="stable") if number and areas[number]]
     numbers = np.zeros(len(areas), np.uint8)
     for new, old in enumerate(order, 1):
         numbers[old] = new
