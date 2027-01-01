@@ -117,6 +117,19 @@ class DDColorTests(unittest.TestCase):
                         light = np.asarray(picture.convert("L"), dtype=float)
                         self.assertGreater(light[:, -3:].mean() - light[:, :3].mean(), 200)
 
+    def test_a_scan_keeps_its_print_size(self):
+        scan = self.gray.resize((60, 90))
+        for name in ("scan.png", "scan.jpg", "scan.tif"):
+            with self.subTest(name), Image.open(self.colorize(self.save(name, scan, dpi=(300, 300)), vividness=0)["path"]) as picture:
+                self.assertEqual((picture.size, [round(float(n)) for n in picture.info["dpi"]]), ((60, 90), [300, 300]))
+        exif = Image.Exif()
+        exif[0x0112] = 6  # stored sideways, and its two sides have different print sizes
+        for name in ("side.jpg", "side.tif"):
+            with self.subTest(name), Image.open(self.colorize(self.save(name, scan, exif=exif, dpi=(300, 150)))["path"]) as picture:
+                self.assertEqual((picture.size, [round(float(n)) for n in picture.info["dpi"]]), ((90, 60), [150, 300]))
+        with Image.open(self.colorize(self.save("plain.png", scan))["path"]) as picture:
+            self.assertNotIn("dpi", picture.info)
+
     def test_the_same_picture_gives_the_same_file(self):
         path = self.save("again.png", self.gray.resize((90, 60)))
         files = []

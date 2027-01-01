@@ -101,11 +101,23 @@ def _several_frames(image):
         image.seek(0)
 
 
+def _print_size(image):
+    """The pixels per inch of the picture as it is shown, or None when the file does not say."""
+    try:
+        across, down = (float(n) for n in image.info["dpi"])
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    if not (1 < across < 65536 and 1 < down < 65536):       # 0 or 1 stands for "unknown" in many files
+        return None
+    return (down, across) if image.getexif().get(0x0112, 1) in (5, 6, 7, 8) else (across, down)
+
+
 def colorize(params):
     vividness = float((params.get("settings") or {}).get("vividness", 1))
     if not 0 <= vividness <= 2:
         raise ValueError("Choose a vividness from 0 to 2")
-    with Image.open(params["inputs"]["image"]["path"]) as image:
+    # Reading via a stream avoids a second rotation of memory-mapped 16-bit TIFFs.
+    with open(params["inputs"]["image"]["path"], "rb") as stream, Image.open(stream) as image:
         if _several_frames(image):
             if image.format == "MPO":
                 raise Refusal("this file holds several views, such as the two of a stereo photo, and only one can be coloured",
@@ -116,6 +128,7 @@ def colorize(params):
         if max(width, height) > MAX_SIDE or width * height > MAX_PIXELS:
             raise Refusal(f"{width}x{height} is larger than the {MAX_SIDE} pixels a side and "
                           f"{MAX_PIXELS // 1_000_000} megapixels this utility colours", "crop or shrink the picture first")
+        dpi = _print_size(image)        # asked before loading, which can drop the camera orientation of a TIFF
         image.load()
         kind = "JPEG" if image.format == "MPO" else image.format
         icc = image.info.get("icc_profile")
@@ -132,6 +145,8 @@ def colorize(params):
     extra = {"quality": 95, "subsampling": 0} if kind == "JPEG" else {"lossless": True} if kind == "WEBP" else {}
     if icc:
         extra["icc_profile"] = icc
+    if dpi:
+        extra["dpi"] = dpi
     if exif and kind in ("JPEG", "PNG", "WEBP", "TIFF"):
         # a scan's own description of its gray pixels must not end up in the colour file
         for tag in (258, 262, 277, 339) if kind == "TIFF" else ():
