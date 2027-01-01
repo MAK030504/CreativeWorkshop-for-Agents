@@ -220,6 +220,32 @@ class TestRapidOcrAdapter(unittest.TestCase):
                             self.assertAlmostEqual(words[word][1], stop, delta=0.3)
                         self.assertTrue(page.search_for("to me"))
 
+    def test_words_follow_a_line_that_lies_askew(self):
+        text, slope = "first words of a long line on a tilted scan last", 0.035
+        wide = 450 / len(text)
+        for upright in (False, True):
+            with self.subTest(upright=upright), fitz.open() as doc:
+                letters = []
+                for place in range(len(text)):
+                    a, b = 40 + place * wide, 40 + (place + 1) * wide
+                    quad = [[a, 40 + slope * (a - 40)], [b, 40 + slope * (b - 40)],
+                            [b, 52 + slope * (b - 40)], [a, 52 + slope * (a - 40)]]
+                    letters.append([[y, x] for x, y in quad] if upright else quad)
+                box = fitz.Rect(40, 40, 490, 52 + slope * 450)
+                page = doc.new_page(width=600, height=600)
+                shape = page.new_shape()
+                adapter._write_line(shape, {"text": text, "letters": letters, "scale": 1},
+                                    fitz.Rect(box.y0, box.x0, box.y1, box.x1) if upright else box, [(text, 0)], 0)
+                shape.commit()
+                words = {word[4]: fitz.Rect(word[:4]) for word in page.get_text("words")}
+                for word in ("first", "last"):
+                    at = text.index(word)
+                    true = 46 + slope * (at + len(word) / 2) * wide
+                    low, high = (words[word].x0, words[word].x1) if upright else (words[word].y0, words[word].y1)
+                    self.assertAlmostEqual((low + high) / 2, true, delta=1.5)
+                    self.assertLess(high - low, 16)
+                self.assertTrue(page.search_for("words of a"))
+
     def test_searchable_pdf_keeps_chinese_text(self):
         items = [{"text": "你好世界", "box": [[30, 30], [300, 30], [300, 90], [30, 90]]}]
         with mock.patch.object(adapter, "_run_ocr", return_value=items):

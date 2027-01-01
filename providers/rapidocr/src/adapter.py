@@ -132,15 +132,31 @@ def _stretches(item, box, upright):
     return [(max(low, min(side)), min(high, max(side))) for side in along]
 
 
+def _band(item, box, upright, first, last):
+    """The two sides of a word across its line. On a scan that lies slightly askew, every word has its own."""
+    (low, high), (start, stop) = ((box.x0, box.x1), (box.y0, box.y1)) if upright else ((box.y0, box.y1), (box.x0, box.x1))
+    if "letters" not in item:
+        return low, high
+    middles = np.array([np.mean(letter, axis=0) for letter in item["letters"]], float)[:, ::-1 if upright else 1]
+    along, across = (middles * item["scale"]).T
+    from_middle = along - along.mean()
+    spread = (from_middle ** 2).sum()
+    slope = (from_middle * across).sum() / spread if spread else 0.0
+    rise = abs(slope) * (stop - start)
+    if rise < 0.15 * (high - low):      # no more than the letter boxes of a level line differ
+        return low, high
+    # The box of the line holds its rise as well. Without that, it is as high as the letters are.
+    half = max(4.0, high - low - rise) / 2
+    middle = (low + high) / 2 + slope * (along[first:last].mean() - (start + stop) / 2)
+    return middle - half, middle + half
+
+
 def _write_line(shape, item, box, parts, rotation):
     """Put each word of a line, invisible, exactly over the word in the picture. Marking, searching and blacking out
     text go by these places."""
     upright = _is_upright(item["text"], box)
     places = _stretches(item, box, upright)
     turn = (rotation + (270 if upright else 0)) % 360
-    thick = box.width if upright else box.height
-    size = max(4.0, min(72.0, thick * 0.85))
-    drop = thick * 0.2          # letters such as g reach below the line that the others stand on
     for text, first in parts:
         # Helvetica stores anything beyond Latin-1 as dots.
         name = "helv" if all(ord(c) < 256 for c in text) else "china-s"
@@ -151,13 +167,16 @@ def _write_line(shape, item, box, parts, rotation):
             if not word:
                 continue
             start, stop = places[at][0], max(place[1] for place in places[at:end])
+            low, high = _band(item, box, upright, at, end)
+            size = max(4.0, min(72.0, (high - low) * 0.85))
+            drop = (high - low) * 0.2       # letters such as g reach below the line that the others stand on
             pieces = [(word, start, stop)]
             if end + 1 < first + len(text):     # a space of its own fills the gap, so that a phrase is found as well
                 pieces.append((" ", stop, places[end + 1][0]))
             for piece, start, stop in pieces:
                 natural = font.text_length(piece, size)
                 squeeze = max(0.1, min(10.0, (stop - start) / natural)) if natural else 1
-                point = fitz.Point(box.x0 + drop, start) if upright else fitz.Point(start, box.y1 - drop)
+                point = fitz.Point(low + drop, start) if upright else fitz.Point(start, high - drop)
                 # OCR boxes are in the displayed page; insert_text wants unrotated coordinates.
                 point = point * shape.page.derotation_matrix
                 shape.insert_text(point, piece, rotate=turn, fontname=name, fontsize=size, render_mode=3,
