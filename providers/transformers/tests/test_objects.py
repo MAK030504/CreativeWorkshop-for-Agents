@@ -117,6 +117,22 @@ class TestWithoutModels(Case):
         with mock.patch.object(objects, "find", return_value=[]):
             self.stops("not-found", self.run_block, "image.segment.text")
 
+    def test_a_box_without_a_selection_is_not_a_cutout(self):
+        found = [("person", 0.9, [10.0, 10.0, 60.0, 90.0])]
+        for name in ("image.segment.text", "image.segment.prompt"):
+            for invert in (False, True):
+                with self.subTest(name=name, invert=invert), mock.patch.object(objects, "find", return_value=found), \
+                        mock.patch.object(objects, "_select", return_value=np.full((100, 200), -9.0, np.float32)):
+                    self.stops("nothing-selected", self.run_block, name, invert=invert)
+        self.assertEqual(os.listdir(self.tmp), ["in.png"])
+        with mock.patch.object(objects, "find", return_value=found):
+            self.assertEqual(self.select("image.segment.text")[0].getpixel((10, 50)), 255)
+
+    def test_the_see_through_shade_of_a_sixteen_bit_picture_stays_out(self):
+        Image.fromarray(np.tile(np.array([32768, 32769], np.uint16), (100, 100))).save(self.photo, transparency=32768)
+        flat, _, alpha, _ = objects.open_picture(self.photo)
+        self.assertEqual([flat.getpixel((x, 5))[0] for x in (0, 1)], [255, 127])
+        self.assertEqual([alpha.getpixel((x, 5)) for x in (0, 1)], [0, 255])
 
     def test_answers_requests_and_reports_problems(self):
         requests = [{"id": 1, "method": "describe"}, {"id": 2, "method": "invoke", "params": {

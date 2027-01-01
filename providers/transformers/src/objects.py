@@ -47,7 +47,10 @@ def open_picture(path):
         picture.load()
     profile = picture.info.get("icc_profile") if picture.mode in ("RGB", "RGBA", "P") else None
     if picture.mode.startswith("I;16") or picture.mode == "I":
-        picture = Image.fromarray((np.clip(np.asarray(picture), 0, 65535) / 257).astype(np.uint8))
+        samples, clear = np.asarray(picture), picture.info.get("transparency")
+        picture = Image.fromarray((np.clip(samples, 0, 65535) / 257).astype(np.uint8))
+        if clear is not None:       # one exact 16-bit shade; its neighbours can look the same in 8 bits
+            picture.putalpha(Image.fromarray(np.where(samples == clear, 0, 255).astype(np.uint8)))
     alpha = None
     if picture.has_transparency_data:
         picture = picture.convert("RGBA")
@@ -240,4 +243,8 @@ def segment_text(source, settings, output_dir, files):
                    "use a simpler name or lower the confidence, or select it by its place with "
                    "image.segment.prompt")
     strength = _select(opened[0], files, boxes=[box for _, _, box in found])
+    if not (strength > 0).any():
+        raise Stop("nothing-selected", f"the picture seems to have {', '.join(dict.fromkeys(name for name, _, _ in found))}, "
+                   "but nothing could be cut out there",
+                   "select it by its place with image.segment.prompt, or use a larger picture")
     return _save(opened, strength, settings, output_dir)
