@@ -39,6 +39,6 @@ bin/cw run material.convert.ktx2 bricks-maps/normal.png --kind normal --detailed
 bin/cw run material.convert.ktx2 bricks-maps/occlusion.png --kind data -o occlusion.ktx2
 ```
 
-Say what the texture holds with `kind`. Data stored as a colour gives wrong lighting. KTX2 files made here hold 8 bits per channel, so a 16-bit map such as `height.png` is refused. If 8 bits are enough, save it with `image.format.convert` as a JPEG of quality 100 first. Each side is rounded to a multiple of four pixels. The file includes smaller copies (mipmaps) for viewing from a distance. The engine or viewer must support KTX2 with Basis Universal.
+Say what the texture holds with `kind`. Data stored as a colour gives wrong lighting. KTX2 files made here hold 8 bits per channel, so a 16-bit map such as `height.png` is refused. If 8 bits are enough, run `image.adjust.levels` on it first, without settings: it saves the map as an 8-bit PNG and loses nothing else. Each side is rounded to a multiple of four pixels, and `max_size` is never passed. The file includes smaller copies (mipmaps) for viewing from a distance. The engine or viewer must support KTX2 with Basis Universal.
 
 No photo at hand? [Draw a texture](make-a-texture.md) from a few colours.

@@ -308,8 +308,8 @@ class PictureTests(Base):
                          (len(data), (image["props"]["width"], image["props"]["height"])))
         return data
 
-    def message(self, source):
-        return self.invoke("material.convert.ktx2", {"image": source})["error"]["message"]
+    def message(self, source, **settings):
+        return self.invoke("material.convert.ktx2", {"image": source}, settings)["error"]["message"]
 
     def test_each_kind_gets_its_colour_space(self):
         source = self.picture(png(200, 100))
@@ -325,7 +325,12 @@ class PictureTests(Base):
 
     def test_size_and_quality(self):
         source = self.picture(png(200, 100))
-        self.assertEqual(struct.unpack_from("<2I", self.compress(source, max_size=100), 20), (100, 52))
+        for limit, size in [(100, (100, 52)), (50, (48, 24)), (199, (196, 100)), (1024, (200, 100))]:
+            for detailed in (False, True):
+                with self.subTest(max_size=limit, detailed=detailed):
+                    data = self.compress(source, max_size=limit, detailed=detailed)
+                    self.assertEqual(struct.unpack_from("<2I", data, 20), size)
+        self.assertIn("4 or more", self.message(source, max_size=3))
         self.assertLess(len(self.compress(source, quality=1)), len(self.compress(source, quality=100)))
         self.assertEqual(self.compress(source, detailed=True), self.compress(source, detailed=True))
 
@@ -341,7 +346,7 @@ class PictureTests(Base):
         for values in (ramp, flat):
             reply = self.invoke("material.convert.ktx2", {"image": height_map(16, values)}, {"kind": "data"})
             self.assertIn("16 bits per channel", reply["error"]["message"])
-            self.assertIn("image.format.convert", reply["error"]["message"])
+            self.assertIn("image.adjust.levels", reply["error"]["message"])
         self.assertNotEqual(self.compress(height_map(8, ramp), kind="data"), self.compress(height_map(8, flat), kind="data"))
 
     def test_pictures_that_would_go_wrong_explain_why(self):
