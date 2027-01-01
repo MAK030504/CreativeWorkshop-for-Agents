@@ -62,7 +62,8 @@ It also showed two limits of Open3D that matter for the choice of tool, not for 
 
 - Identify PCD, XYZ and PTS as `PointCloud`, in any mix of upper and lower case.
 - At a `PointCloud` input, identify a PLY with points and no faces as `PointCloud`, in text and binary form and with either kind of line ending. A header that declares zero faces counts as no faces.
-- At the same input, keep `Mesh` for a PLY that has faces, triangle strips or edges, has no points, is damaged, or does not exist.
+- At the same input, keep `Mesh` for a PLY that has faces, triangle strips or edges, has no points, has a damaged header, or does not exist.
+- Identify a PLY with an intact header and cut-off points as `PointCloud`, because only the header is read. The tool that reads the points has to refuse it. Open3D reads a shortened file without an error, and the prototype built a surface from half of the ring, so the tool has to compare the number of points with the header.
 - Keep `Mesh` for every PLY at a `Mesh` or `Any` input and when no type is expected.
 - Use one and the same PLY without faces for an end-to-end check, and compare what `plan` and `run` decide:
   - At a `Mesh` input, such as `3d.mesh.decimate`, `plan` accepts it as a `Mesh`, as it does today. `run` then stops with the tool's own message that the file holds no surface.
