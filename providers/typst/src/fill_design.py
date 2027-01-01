@@ -142,7 +142,15 @@ def _eight_bit(image):
     low, high = image.getextrema()
     if low < 0 or high > 65535:
         raise ValueError("its gray values are not between 0 for black and 65535 for white. Save it as a 16-bit PNG")
-    return image.point(lambda value: (value + 128) / 257).convert("L")
+    gray = image.point(lambda value: (value + 128) / 257).convert("L")
+    # A PNG transparency key names one 16-bit sample. Adjacent shades can round to the same gray.
+    clear = image.info.get("transparency")
+    if clear is not None:
+        alpha = bytearray([255]) * 65536
+        alpha[clear] = 0
+        gray.info.pop("transparency", None)
+        gray.putalpha(image.point(alpha, "L"))
+    return gray
 
 
 def _data_link(image):

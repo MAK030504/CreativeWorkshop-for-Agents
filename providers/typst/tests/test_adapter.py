@@ -924,6 +924,22 @@ class FillDesignTests(unittest.TestCase):
             with self.subTest(name, place=place):
                 self.near(files[name + ".png"].getpixel(place), colour, 30)
 
+    def test_transparent_gray_matches_the_exact_sample_before_rounding(self):
+        import fill_design
+
+        for clear in (0, 1, 257, 32768, 65535):
+            with self.subTest(clear=clear):
+                pixels = [clear, max(0, clear - 1), min(65535, clear + 1), 16384]
+                scan = Image.new("I;16", (4, 1))
+                scan.putdata(pixels)
+                data = io.BytesIO()
+                scan.save(data, "PNG", transparency=clear)
+                with Image.open(data) as picture:
+                    encoded = fill_design._data_link(picture).split(",", 1)[1]
+                with Image.open(io.BytesIO(base64.b64decode(encoded))) as result:
+                    self.assertEqual(list(result.convert("RGBA").getchannel("A").tobytes()),
+                                     [0 if value == clear else 255 for value in pixels])
+
     def test_deep_gray_photos_keep_their_shades(self):
         whole = Image.new("I", (40, 40), 128 * 257)
         big_endian = Image.frombytes("I;16B", (40, 40), bytes([128, 128]) * 1600)
