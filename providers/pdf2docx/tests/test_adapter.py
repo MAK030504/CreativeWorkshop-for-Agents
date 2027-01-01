@@ -130,6 +130,45 @@ class Pdf2DocxTests(unittest.TestCase):
                     self.assertIn("https://example.com", [r.target_ref for r in document.part.rels.values() if r.is_external])
                     self.assertEqual(document.sections[0].page_width.pt, 670 if cropped else 700)
 
+    def test_turned_pages_look_the_same_once_they_are_laid_flat(self):
+        """Also with a unit of their own, and with fills that are placed on the page instead of in the drawing."""
+        content = (b"q 20 20 60 60 re W n /Direct sh Q /Pattern cs /Shade scn 100 20 80 60 re f "
+                   b"/Tiles scn 200 20 80 60 re f /Inline scn 20 110 260 70 re f")
+        shading = "/ShadingType 2/ColorSpace/DeviceRGB/Coords[%s]/Extend[true true]" \
+                  "/Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>"
+        for rotation in (0, 90, 180, 270):
+            for unit in (1, 2):
+                with self.subTest(rotation=rotation, unit=unit), fitz.open() as doc:
+                    for _ in range(2):          # the second page shares the fills and is not turned
+                        doc.new_page(width=300, height=200)
+                    shared = doc.get_new_xref()
+                    doc.update_object(shared, "<</PatternType 2/Matrix[.5 0 0 1 60 0]/Shading<<%s>>>>" % (shading % "80 0 240 0"))
+                    tiles = doc.get_new_xref()
+                    doc.update_object(tiles, "<</PatternType 1/PaintType 1/TilingType 1/BBox[0 0 20 10]/XStep 20/YStep 10"
+                                             "/Resources<<>>/Matrix[1 .2 0 1 3 4]>>")
+                    doc.update_stream(tiles, b"0 .6 0 rg 0 0 9 4 re f 1 .5 0 rg 9 4 8 6 re f")
+                    resources = doc.get_new_xref()
+                    doc.update_object(resources, "<</Shading<</Direct<<%s>>>>/Pattern<</Shade %d 0 R/Tiles %d 0 R/Inline"
+                                      "<</PatternType 2/Shading<<%s>>>>>>>>" % (shading % "20 0 80 0", shared, tiles,
+                                                                              shading % "20 0 280 60"))
+                    for page in doc:
+                        contents = doc.get_new_xref()
+                        doc.update_object(contents, "<<>>")
+                        doc.update_stream(contents, content)
+                        page.set_contents(contents)
+                        doc.xref_set_key(page.xref, "Resources", f"{resources} 0 R")
+                        doc.xref_set_key(page.xref, "UserUnit", str(unit))
+                    doc[0].set_rotation(rotation)
+                    doc = fitz.open("pdf", doc.tobytes())
+                    before = [page.get_pixmap() for page in doc]
+                    adapter._lay_flat(doc, range(2))
+                    self.assertEqual(doc[0].rotation, 0)
+                    after = [page.get_pixmap() for page in fitz.open("pdf", doc.tobytes())]
+                    for old, new in zip(before, after):
+                        self.assertEqual((old.width, old.height), (new.width, new.height))
+                        far = sum(abs(a - b) > 40 for a, b in zip(old.samples, new.samples))
+                        self.assertLess(far, 0.01 * len(old.samples))
+
     def test_keeps_links_written_inside_the_list_of_a_turned_page(self):
         for rotation in (0, 90, 180, 270):
             for words in (True, False):
