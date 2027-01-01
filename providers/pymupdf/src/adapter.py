@@ -814,6 +814,43 @@ def pdf_split_spreads(inp, s, out_dir):
     return {"document": {"path": path, "format": "pdf", "props": props}}
 
 
+def _interleaved_bookmarks(docs, places):
+    """The bookmarks of both PDFs in the order of the pages they now lead to. A chapter keeps what is below it."""
+    chapters = []
+    for doc, moved in zip(docs, places):
+        for level, title, number, dest in doc.get_toc(simple=False):
+            if dest.get("kind") == fitz.LINK_URI:
+                item = [level, title, -1, dest]
+            else:
+                item = [level, title, moved[number - 1] + 1 if 0 < number <= len(moved) else -1]
+            if level == 1 or not chapters:
+                chapters.append([])
+            chapters[-1].append(item)
+
+    def first(chapter):
+        return next((item[2] for item in chapter if item[2] > 0), len(docs[0]) + len(docs[1]) + 1)
+
+    return [item for chapter in sorted(chapters, key=first) for item in chapter]
+
+
+def _add_files(source, target):
+    """Attach the files of a second PDF as well. A different file with a name that is taken gets a number."""
+    for key in source.embfile_names():
+        info, data = source.embfile_info(key), source.embfile_get(key)
+        taken = target.embfile_names()
+        if key in taken and target.embfile_get(key) == data:
+            continue
+        shown = info["ufilename"] or info["filename"] or key
+        name, (stem, extension), number = key, os.path.splitext(shown), 2
+        while name in taken:
+            name = shown = f"{stem} ({number}){extension}"
+            number += 1
+        xref = target.embfile_add(name, data, filename=shown, ufilename=shown, desc=info["description"])
+        for key, date in (("CreationDate", info.get("creationDate")), ("ModDate", info.get("modDate"))):
+            # The file keeps its own dates, not the time of this run.
+            target.xref_set_key(xref, "Params/" + key, fitz.get_pdf_str(date) if date else "null")
+
+
 def pdf_interleave(inp, s, out_dir, backs):
     order = s.get("back_order", "same")
     if order not in ("same", "reversed"):
@@ -840,6 +877,14 @@ def pdf_interleave(inp, s, out_dir, backs):
                 j = len(back) - 1 - i if order == "reversed" else i
                 pages.append(len(front) + j)
         result.select(pages)
+        # A new document only gets the pages, so what belongs to the whole of each PDF has to be carried over.
+        result.set_metadata(front.metadata)
+        places = {page: place for place, page in enumerate(pages)}
+        result.set_toc(_interleaved_bookmarks((front, back), (
+            [places[i] for i in range(len(front))], [places[len(front) + i] for i in range(len(back))])))
+        _copy_files_and_xmp(front, result)
+        _add_files(back, result)
+        _clear_split_claims(result)
         result.save(out, deflate=True, garbage=3, no_new_id=True)
         props = {"format": "pdf", "pages": len(result), "front_pages": len(front),
                  "back_pages": len(back), "bytes": os.path.getsize(out)}

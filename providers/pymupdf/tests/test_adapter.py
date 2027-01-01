@@ -1265,6 +1265,35 @@ class InterleaveTests(AdapterTestCase):
                                  (fitz.LINK_GOTO, second, expected["from"], expected["to"]))
                 self.assertEqual(external["uri"], "https://example.com")
 
+    def test_title_bookmarks_and_attached_files_are_kept(self):
+        def book(name, numbers, bookmarks, files):
+            path = self.scan(name, numbers)
+            with fitz.open(path) as doc:
+                doc.set_metadata({"title": name, "author": "Ann"})
+                doc.set_toc(bookmarks)
+                for key, data in files.items():
+                    doc.embfile_add(key, data, filename=key, desc="about " + key)
+                doc.saveIncr()
+            return path
+
+        fronts = book("fronts", [1, 3, 5], [[1, "One", 1], [2, "Five", 3], [1, "Three", 2]],
+                      {"data.csv": b"front", "same.txt": b"same"})
+        backs = book("backs", [6, 4, 2], [[1, "Six", 1], [1, "Two", 3], [2, "Four", 2]],
+                     {"data.csv": b"back", "same.txt": b"same", "back.txt": b"only back"})
+        result = self.interleave(fronts, backs, back_order="reversed")["result"]["outputs"]["document"]
+        with fitz.open(result["path"]) as doc:
+            self.assertEqual([page.get_text().strip() for page in doc], list("123456"))
+            self.assertEqual((doc.metadata["title"], doc.metadata["author"]), ("fronts", "Ann"))
+            self.assertEqual(doc.get_toc(), [[1, "One", 1], [2, "Five", 5], [1, "Two", 2], [2, "Four", 4],
+                                             [1, "Three", 3], [1, "Six", 6]])
+            self.assertEqual({key: doc.embfile_get(key) for key in doc.embfile_names()},
+                             {"data.csv": b"front", "same.txt": b"same", "data (2).csv": b"back",
+                              "back.txt": b"only back"})
+            with fitz.open(backs) as source:
+                kept, before = doc.embfile_info("back.txt"), source.embfile_info("back.txt")
+                for key in ("description", "filename", "creationDate", "modDate"):
+                    self.assertEqual(kept[key], before[key])
+
     def test_mismatches_report_both_counts_before_writing(self):
         for a, b in [(1, 2), (3, 1)]:
             fronts = self.scan("fronts", range(a))
