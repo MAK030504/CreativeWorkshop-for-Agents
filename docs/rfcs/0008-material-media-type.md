@@ -74,4 +74,5 @@ MaterialX has no build for Macs with an Intel processor or for Linux on ARM.
   - every input that came from the shared graph still leads to the same output of that graph, and from there to the same picture. Follow the connections from each material to check this, so that a graph that is present but disconnected fails.
   - the picture paths are the same text as before. They are not made absolute or changed to fit the new folder.
   - one warning names each linked picture once and says that the result belongs in the folder of the original. It appears whether or not the pictures can be found from the new folder.
+- Convert every material in a file or none. If one cannot be translated, refuse the whole file with an error that names that material's shader and says what to do, and write no result. A material that already uses the chosen shading model is kept as it is and counted in `props`.
 - Refuse a file that includes another one, and a file from a newer MaterialX version, with advice.
