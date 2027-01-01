@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import ezdxf
 import numpy as np
@@ -307,6 +308,18 @@ class DxfTests(unittest.TestCase):
                     self.assertEqual("result" in reply, fine, reply)
                     if not fine:
                         self.assertIn("outlines", reply["error"]["message"])
+
+    def test_the_spare_font_does_not_depend_on_the_order_of_the_list(self):
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        self.addCleanup(sys.path.remove, os.path.dirname(ADAPTER))
+        import artwork
+        names = ["Wingdings", "Noto Color Emoji", "Zapfino", "Blackadder", "Courier New"]
+        for order in (names, names[::-1]):
+            listed = "\n".join(f"/fonts/{n}.ttf: '{name} (English, United States)', 0, Normal, 400, Normal" for n, name in enumerate(order))
+            with mock.patch.object(artwork, "_usvg", return_value="usvg"), \
+                    mock.patch.object(artwork.subprocess, "run", return_value=mock.Mock(stdout=listed)):
+                kinds = artwork._any_of_a_kind("a.svg", "b.svg")
+            self.assertEqual((kinds["--sans-serif-family"], kinds["--monospace-family"]), ("Blackadder", "Courier New"))
 
     def test_a_drawing_with_nothing_to_cut_is_refused(self):
         self.assertIn("no shapes", self.ask('<rect width="20" height="20" fill="none"/>')["error"]["message"])

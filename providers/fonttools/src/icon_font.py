@@ -81,7 +81,9 @@ def _flatten(source, out, options):
 def _any_of_a_kind(path, out):
     """The usvg options that name an installed font for each kind, and for lettering that names no font at all."""
     run = subprocess.run([_usvg(), "--list-fonts", path, out], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    installed = dict.fromkeys(re.findall(r"'([^']+) \([^()']*\)'", run.stdout))
+    # usvg lists them in another order on every computer. Fonts of symbols come last, because they have no letters.
+    installed = sorted(set(re.findall(r"'([^']+) \([^()']*\)'", run.stdout)),
+                       key=lambda name: (bool(re.search("dingbat|emoji|icon|symbol|webding|wingding|^D0500", name, re.I)), name))
     found = {kind: next((name for name in names if name in installed), None) for kind, names in KINDS.items()}
     spare = found["sans-serif"] or found["serif"] or next(iter(installed), None)
     if not spare:
