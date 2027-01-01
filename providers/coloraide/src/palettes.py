@@ -216,8 +216,8 @@ def _read_css(text):
     # Distances look the same: padding can also be 0 5% 10%. So see where a variable is used, and if the file keeps other colours like this.
     lengths = {name for found in re.finditer(rf"(?<![\w-])[a-z-]*(?:{'|'.join(sorted(LAYOUT))})[a-z-]*\s*:([^;{{}}]*)", text)
                for name in re.findall(r"var\(\s*--([\w-]+)", found[1])}
-    numbers = [BARE_HSL.fullmatch(value) for name, value in values.items() if not _is_length(name, lengths)]
-    sure = any(found and (float(found[1]) or not float(found[2])) for found in numbers) or any(wraps.get(name) in ("hsl", "hsla") for name in values)
+    numbers = [(name, BARE_HSL.fullmatch(value)) for name, value in values.items()]
+    sure = any(found and (float(found[1]) or not float(found[2]) and not _is_length(name, lengths)) for name, found in numbers) or any(wraps.get(name) in ("hsl", "hsla") for name in values)
     entries, unread = [], []
     for name in values:
         color = _css_color(name, values, wraps, lengths, sure)
@@ -250,10 +250,12 @@ def _css_color(name, values, wraps, lengths, sure):
     parts = re.split(r"[\s,]+", value.partition("/")[0].strip())
     if not function:
         bare = BARE_HSL.fullmatch(value)
-        if length or _is_length(name, lengths):
+        if bare and float(bare[1]):             # 0 is the only distance without a unit, so any other first number is a hue
+            function = "hsl"
+        elif length or _is_length(name, lengths):
             return None
-        if bare:        # 0 is the only distance without a unit, so any other first number is a hue
-            function = "hsl" if sure or float(bare[1]) or not float(bare[2]) else None
+        elif bare:
+            function = "hsl" if sure or not float(bare[2]) else None
         elif "color" in re.split(r"[-_]", name) and re.fullmatch(r"\d{1,3}(?:(?:\s+|\s*,\s*)\d{1,3}){2}", value) \
                 and all(int(part) <= 255 for part in parts):
             function = "rgb"

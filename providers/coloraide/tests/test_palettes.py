@@ -157,6 +157,8 @@ class PaletteTests(unittest.TestCase):
                          {"card": "#1b1818", "ring": "#94a3b8"})
         self.assertEqual(read(":root { --card: 0 5% 10%; } p { color: hsl(var(--card)) }")[0], {"card": "#1b1818"})
         self.assertEqual(read(":root { --gap-color: 0 0% 100% }")[0], {"gap-color": "#ffffff"})
+        # a first number that is not 0 can only be a hue, whatever the name says
+        self.assertEqual(read(":root { --space-blue: 222.2 47.4% 11.2%; --brand: #abc }"), ({"space-blue": "#0f172a", "brand": "#aabbcc"}, []))
         # nothing in the file tells, so the report does
         self.assertEqual(read(":root { --card: 0 5% 10%; --brand: #abc }"), ({"brand": "#aabbcc"}, ["--card: 0 5% 10%"]))
 
