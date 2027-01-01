@@ -112,6 +112,20 @@ class Panels(Files):
             with self.subTest(name):
                 self.assertTrue(np.array_equal(np.asarray(picture), np.dstack([shades] * 3)))
 
+    def test_clear_parts_of_a_16_bit_gray_picture_become_white(self):
+        for clear, next_to_it in ((0, 1), (40000, 40001)):          # the neighbour has the same high byte
+            with self.subTest(clear=clear):
+                levels = np.full((20, 20), clear, np.uint16)
+                levels[:, 10:] = next_to_it
+                path = os.path.join(self.folder, "clear.zip")
+                data = io.BytesIO()
+                Image.fromarray(levels).save(data, "PNG", transparency=clear)
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("0.png", data.getvalue())
+                picture = page.pictures(path)[0]
+                self.assertEqual(picture.getpixel((2, 2)), (255, 255, 255))
+                self.assertEqual(picture.getpixel((15, 2)), (next_to_it >> 8,) * 3)
+
     def test_gray_values_without_a_known_brightness_are_refused(self):
         for mode, value in (("I", 70000), ("I", -1), ("F", 200.0), ("F", float("nan"))):
             with self.subTest(mode=mode, value=value):
