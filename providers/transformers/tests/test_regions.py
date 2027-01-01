@@ -9,7 +9,7 @@ import zipfile
 from unittest import mock
 
 import numpy as np
-from PIL import Image, ImageCms, ImageDraw
+from PIL import Image, ImageCms, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "src"))
@@ -136,6 +136,46 @@ class TestFiles(Case):
         numbers = files["map.png"]
         self.assertEqual([numbers.getpixel(at) for at in ((5, 5), (30, 20), (150, 50))], [1, 2, 0])
         self.assertEqual(files["overview.png"].size, (200, 100))
+
+    def test_empty_space_does_not_count_as_an_object(self):
+        picture = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+        picture.paste((200, 30, 30, 255), (120, 30, 160, 70))
+        square = block(120, 30, 160, 70)
+        for name, empty in (("beside", block(0, 0, 60, 100)), ("joined", block(0, 0, 60, 100) | square), ("around", ~square)):
+            for most in (1, 2):
+                with self.subTest(name, most=most):
+                    files = self.split(picture, [empty, square], most=most)
+                    self.assertEqual(files["objects.json"]["objects"], [{"number": 1, "file": "objects/001.png", "x": 120, "y": 30,
+                                                                         "width": 40, "height": 40, "share": 8.0}])
+                    self.assertEqual(files["objects/001.png"].getcolors(), [(1600, (200, 30, 30, 255))])
+                    np.testing.assert_array_equal(np.asarray(files["map.png"]), square)
+
+    def test_what_can_be_seen_decides_the_order_and_the_limits(self):
+        picture = Image.new("RGBA", (200, 100), (0, 0, 0, 0))
+        picture.paste((10, 90, 200, 255), (0, 0, 10, 40))           # 400 pixels to see in a find of 5000
+        picture.paste((200, 30, 30, 255), (120, 30, 160, 70))
+        found = [block(0, 0, 50, 100), block(120, 30, 160, 70)]
+        self.assertEqual([thing["share"] for thing in self.split(picture, found)["objects.json"]["objects"]], [8.0, 2.0])
+        for limits in ({"most": 1}, {"minimum_size": 3}):
+            with self.subTest(limits):
+                listed = self.split(picture, found, **limits)["objects.json"]["objects"]
+                self.assertEqual([(thing["x"], thing["share"]) for thing in listed], [(120, 8.0)])
+
+    def test_a_soft_edge_is_not_an_object_of_its_own(self):
+        picture = Image.new("RGBA", (200, 100), (200, 30, 30, 0))
+        picture.paste((200, 30, 30, 90), (119, 29, 161, 71))
+        picture.paste((200, 30, 30, 255), (120, 30, 160, 70))
+        square = block(120, 30, 160, 70)
+        self.assertEqual(len(self.split(picture, [~square, square])["objects.json"]["objects"]), 1)
+
+    def test_soft_edges_of_a_large_picture_stay_as_they_are(self):
+        alpha = Image.new("L", (1600, 800))
+        alpha.paste(255, (400, 200, 800, 600))
+        alpha = alpha.filter(ImageFilter.GaussianBlur(6))
+        picture = Image.new("RGBA", alpha.size, (200, 30, 30, 255))
+        picture.putalpha(alpha)
+        files = self.split(picture, [block(80, 40, 220, 160, (400, 200))], size="canvas")
+        np.testing.assert_array_equal(np.asarray(files["objects/001.png"])[..., 3], np.asarray(alpha))
 
     def test_canvas_pieces_stack_back_into_the_picture(self):
         picture = Image.effect_noise((800, 400), 90).convert("RGB")

@@ -14,6 +14,7 @@ LOOK = 1024                 # the model looks at 1024 pixels; a larger picture w
 AT_ONCE = 16                # places to try together; more is not quicker and takes far more memory
 STAMP = (2020, 1, 1, 0, 0, 0)
 WHOLE_PICTURE = 0.95        # a find that covers more than this is the picture itself
+EMPTY = 0.05                # a find with less than this to see in it is the empty space, with the soft edge of something
 INSIDE = 0.8                # a find is a part of another one when this much of it lies inside
 SAME = 0.8                  # two finds that share this much are one thing
 # How many places to try along each side, and how sure to be of a find. Many also looks at four overlapping quarters.
@@ -73,25 +74,36 @@ def _without_crumbs(grid):
     return used[np.asarray(smooth)]
 
 
-def arrange(found, detail, minimum_share, most):
-    """Give every pixel to at most one object. Returns a grid of object numbers, 1 is the largest and 0 is the rest."""
+def _visible(alpha, found):
+    """Where there is something to see, on the grid of the finds. A place counts when any pixel in it shows."""
+    if alpha is None or not found:
+        return True
+    height, width = found[0].shape
+    return np.asarray(alpha.point(lambda value: 255 if value else 0).resize((width, height), Image.Resampling.BOX)) > 0
+
+
+def arrange(found, detail, minimum_share, most, visible=True):
+    """Give every pixel to at most one object. Returns a grid of object numbers, 1 is the largest and 0 is the rest.
+
+    The model also finds empty space in a picture with transparency, so only what is visible counts for a size."""
     kept = []
-    for mask in sorted(found, key=lambda mask: -int(mask.sum())):
-        area = int(mask.sum())
-        if not area or area > WHOLE_PICTURE * mask.size:
+    finds = [(mask, mask & visible) for mask in found if mask.sum() <= WHOLE_PICTURE * mask.size]
+    for mask, seen in sorted(finds, key=lambda find: -int(find[1].sum())):
+        area = int(seen.sum())
+        if area <= EMPTY * mask.sum():
             continue
-        shared = [(int((mask & other).sum()), other_area) for other, other_area in kept]
+        shared = [(int((seen & other).sum()), other_area) for _, other, other_area in kept]
         if any(both > SAME * (area + other - both) for both, other in shared):
             continue
         if detail == "few" and any(both > INSIDE * area for both, _ in shared):
             continue
-        kept.append((mask, area))
+        kept.append((mask, seen, area))
     if not kept:
         return None
     smallest = max(1, minimum_share / 100 * kept[0][0].size)
     # A part is never larger than its whole, so the limits leave out parts first. They are not drawn at all, and so
     # their pixels stay with the smallest whole around them that is kept.
-    kept = [mask for mask, area in kept if area >= smallest][:most]
+    kept = [mask for mask, _, area in kept if area >= smallest][:most]
     if not kept:
         return None
     grid = np.zeros(kept[0].shape, np.int32)
@@ -102,7 +114,7 @@ def arrange(found, detail, minimum_share, most):
     kept = dict(enumerate(kept, 1))
     for number in sorted(kept, reverse=True):
         left = np.flatnonzero(grid == number)
-        if len(left) >= smallest:
+        if np.count_nonzero((grid == number) & visible) >= smallest:
             continue
         del kept[number]
         grid.flat[left] = 0
@@ -110,10 +122,10 @@ def arrange(found, detail, minimum_share, most):
             covered = kept[below].flat[left]
             grid.flat[left[covered]] = below
             left = left[~covered]
-    areas = np.bincount(grid.ravel())
+    areas = np.bincount((grid * visible).ravel())
     # What is left of a whole can be less than one of its parts, so the order is decided again.
     order = [number for number in np.argsort(-areas, kind="stable") if number and areas[number]]
-    numbers = np.zeros(len(areas), np.uint8)
+    numbers = np.zeros(grid.max() + 1, np.uint8)
     for new, old in enumerate(order, 1):
         numbers[old] = new
     return numbers[grid] if order else None
@@ -179,10 +191,12 @@ def split(picture, profile, settings, output_dir, files):
     if picture.has_transparency_data:
         picture = picture.convert("RGBA")
         alpha = picture.getchannel("A")
+        if not alpha.getbbox():
+            raise Stop("nothing-found", "everything in this picture is see-through", "use a picture with visible parts")
         flat = Image.new("RGB", picture.size, "white")
         flat.paste(picture, mask=alpha)
-    grid = arrange(find(flat, settings["detail"], files), settings["detail"],
-                   settings["minimum_size"], settings["most"])
+    found = find(flat, settings["detail"], files)
+    grid = arrange(found, settings["detail"], settings["minimum_size"], settings["most"], _visible(alpha, found))
     if grid is None:
         raise Stop("nothing-found", "no separate objects were found in this picture",
                    "choose the detail many or a smaller minimum_size")
@@ -202,6 +216,10 @@ def split(picture, profile, settings, output_dir, files):
 
         for old in range(1, int(grid.max()) + 1):
             strength, corner = _soft(grid, old, size)
+            if alpha is not None:       # empty space belongs to no object, also in the map and the list
+                left, top = corner
+                seen = np.asarray(alpha.crop((left, top, left + strength.shape[1], top + strength.shape[0]))) > 0
+                strength = np.where(seen, strength, 0).astype(np.uint8)
             data, box = _cut(colours, strength, corner, alpha, whole_canvas, keep)
             if data is None:
                 continue

@@ -22,6 +22,7 @@ Every pixel belongs to one object only. A badge on a jacket is its own object, a
 - `--minimum_size 1` leaves out anything smaller than one percent of the picture.
 - `--most 10` returns only the ten largest.
 - A part that one of these leaves out stays with the smallest object around it. So `--most 1` gives one whole object.
+- In a picture with transparency, only what can be seen counts for these limits.
 
 ## Put the parts back together
 
