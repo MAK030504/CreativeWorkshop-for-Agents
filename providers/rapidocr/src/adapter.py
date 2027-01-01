@@ -151,15 +151,17 @@ def _write_line(shape, item, box, parts, rotation):
             if not word:
                 continue
             start, stop = places[at][0], max(place[1] for place in places[at:end])
-            if end + 1 < first + len(text) and places[end + 1][0] > start:
-                word, stop = word + " ", places[end + 1][0]     # up to the next word, so that a phrase is found as well
-            natural = font.text_length(word, size)
-            squeeze = max(0.1, min(10.0, (stop - start) / natural)) if natural else 1
-            point = fitz.Point(box.x0 + drop, start) if upright else fitz.Point(start, box.y1 - drop)
-            # OCR boxes are in the displayed page; insert_text wants unrotated coordinates.
-            point = point * shape.page.derotation_matrix
-            shape.insert_text(point, word, rotate=turn, fontname=name, fontsize=size, render_mode=3,
-                              morph=(point, fitz.Matrix(1, squeeze) if turn % 180 else fitz.Matrix(squeeze, 1)))
+            pieces = [(word, start, stop)]
+            if end + 1 < first + len(text):     # a space of its own fills the gap, so that a phrase is found as well
+                pieces.append((" ", stop, places[end + 1][0]))
+            for piece, start, stop in pieces:
+                natural = font.text_length(piece, size)
+                squeeze = max(0.1, min(10.0, (stop - start) / natural)) if natural else 1
+                point = fitz.Point(box.x0 + drop, start) if upright else fitz.Point(start, box.y1 - drop)
+                # OCR boxes are in the displayed page; insert_text wants unrotated coordinates.
+                point = point * shape.page.derotation_matrix
+                shape.insert_text(point, piece, rotate=turn, fontname=name, fontsize=size, render_mode=3,
+                                  morph=(point, fitz.Matrix(1, squeeze) if turn % 180 else fitz.Matrix(squeeze, 1)))
 
 
 def invoke(params):

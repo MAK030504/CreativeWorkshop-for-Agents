@@ -196,6 +196,30 @@ class TestRapidOcrAdapter(unittest.TestCase):
                     if not sideways:            # the engine finds these word by word
                         self.assertTrue(result[0].search_for("annual maintenance"))
 
+    def test_a_word_ends_where_it_ends_in_the_picture(self):
+        """On a widely spaced line the gap after a word is not part of the word."""
+        for upright in (False, True):
+            for gap in (0.5, 3, 10, 20, 60):
+                with self.subTest(upright=upright, gap=gap):
+                    edges = [(30, 35), (35, 40), (40, 40 + gap), (40 + gap, 48 + gap), (48 + gap, 53 + gap)]
+                    letters = [[[a, 20], [b, 20], [b, 32], [a, 32]] for a, b in edges]
+                    box = fitz.Rect(30, 20, 53 + gap, 32)
+                    if upright:
+                        letters = [[[y, x] for x, y in letter] for letter in letters]
+                        box = fitz.Rect(20, 30, 32, 53 + gap)
+                        if box.height <= 1.5 * box.width:       # read as a line from left to right
+                            continue
+                    with fitz.open() as doc:
+                        page = doc.new_page(width=200, height=200)
+                        shape = page.new_shape()
+                        adapter._write_line(shape, {"text": "to me", "letters": letters, "scale": 1}, box, [("to me", 0)], 0)
+                        shape.commit()
+                        words = {word[4]: word[1:4:2] if upright else word[0:3:2] for word in page.get_text("words")}
+                        for word, start, stop in (("to", 30, 40), ("me", 40 + gap, 53 + gap)):
+                            self.assertAlmostEqual(words[word][0], start, delta=0.3)
+                            self.assertAlmostEqual(words[word][1], stop, delta=0.3)
+                        self.assertTrue(page.search_for("to me"))
+
     def test_searchable_pdf_keeps_chinese_text(self):
         items = [{"text": "你好世界", "box": [[30, 30], [300, 30], [300, 90], [30, 90]]}]
         with mock.patch.object(adapter, "_run_ocr", return_value=items):
