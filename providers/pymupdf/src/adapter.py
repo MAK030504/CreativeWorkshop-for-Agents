@@ -815,22 +815,28 @@ def pdf_split_spreads(inp, s, out_dir):
 
 
 def _bookmark_view(doc, xref):
-    """The place on its page that a bookmark leads to, as the PDF writes it, such as /XYZ 0 500 0. Reading it as a point
-    and writing that again moves it on pages that are turned, cropped or do not start at 0."""
-    for key in ("Dest", "A/D"):
-        kind, value = doc.xref_get_key(xref, key)
-        if kind == "xref":
-            kind, value = "array", doc.xref_object(int(value.split()[0]), compressed=True)
-        view = re.fullmatch(r"\[\s*\d+(?:\s+\d+\s+R)?\s*(/\w+[^\[\]()<>]*)\]", value) if kind == "array" else None
-        if view:
-            return view[1]
-        if kind in ("string", "name"):
-            spot = doc.resolve_names().get(value.removeprefix("/") if kind == "name" else value, {})
-            if "to" in spot:
-                return "/XYZ %g %g %g" % (*spot["to"], spot.get("zoom") or 0)
-            if spot.get("dest", "").startswith("/"):    # a view such as /FitH 500
-                return spot["dest"]
-    return None
+    """The place on its page that a bookmark leads to, as the PDF writes it, such as /XYZ 0 500 null. Reading it as a
+    point and writing that again moves it on pages that are turned, cropped or do not start at 0, and a null, which
+    leaves the view of the reader as it is, would become a 0."""
+    mu = fitz.mupdf
+    pdf = mu.pdf_document_from_fz_document(doc)
+    bookmark = mu.pdf_load_object(pdf, xref)
+    place = mu.pdf_dict_gets(bookmark, "Dest")
+    if not place.m_internal:
+        place = mu.pdf_dict_gets(mu.pdf_dict_gets(bookmark, "A"), "D")
+    if mu.pdf_is_name(place) or mu.pdf_is_string(place):
+        name = place
+        place = mu.pdf_lookup_dest(pdf, name)
+        if mu.pdf_is_string(name) and not place.m_internal:     # not found when the PDF has an old list of names as well
+            names = mu.pdf_load_name_tree(pdf, mu.pdf_new_name("Dests"))
+            place = mu.pdf_dict_gets(names, mu.pdf_to_text_string(name))
+    if mu.pdf_is_dict(place):
+        place = mu.pdf_dict_gets(place, "D")
+    parts = [mu.pdf_array_get(place, at) for at in range(1, mu.pdf_array_len(place))]
+    if not parts or not mu.pdf_is_name(parts[0]):
+        return None
+    return " ".join(["/" + mu.pdf_to_name(parts[0]),
+                     *("%g" % mu.pdf_to_real(part) if mu.pdf_is_number(part) else "null" for part in parts[1:])])
 
 
 def _set_bookmarks(doc, bookmarks):

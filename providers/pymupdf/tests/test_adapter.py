@@ -1350,7 +1350,8 @@ class InterleaveTests(AdapterTestCase):
             doc.xref_set_key(xrefs["Heading"], "A", "null")
             doc.xref_set_key(xrefs["Heading"], "Dest", "null")
             doc.xref_set_key(xrefs["Heading"], "F", "2")
-            views = {"Open": "/FitH 500", "View": "/FitR 10 20 300 400", "Deep": "/Fit", "Deeper": "/XYZ 30 400 2"}
+            views = {"Open": "/FitH 500", "View": "/FitR 10 20 300 400", "Deep": "/Fit", "Deeper": "/XYZ 30 400 2",
+                     "Closed inside": "/XYZ null null null", "Open inside": "/XYZ null 300 null"}
             doc.xref_set_key(doc.pdf_catalog(), "Names", "<</Dests<</Names[%s]>>>>" % "".join(
                 f"(go{title})[{doc.page_xref(0)} 0 R{view}]" for title, view in sorted(views.items())))
             for title in views:
