@@ -22,6 +22,14 @@ def _binary():
     return found
 
 
+def _glb(document, data):
+    text = json.dumps(document).encode()
+    text += b" " * (-len(text) % 4)
+    data += b"\0" * (-len(data) % 4)
+    return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(text) + len(data), len(text), b"JSON") + text
+            + struct.pack("<I4s", len(data), b"BIN\0") + data)
+
+
 def _glb_document(path):
     with open(path, "rb") as f:
         header = f.read(20)
@@ -98,6 +106,51 @@ def _texture_bytes(model):
                for image in model.get("images", []))
 
 
+def _vertex_data(model):
+    """What the vertices of each part that is in use hold: [(name of the material, {attribute or morph attribute})]."""
+    used = {node["mesh"] for node in model.get("nodes", []) if "mesh" in node}
+    found = []
+    for index in sorted(used):
+        for part in model["meshes"][index]["primitives"]:
+            names = set(part["attributes"])
+            for number, target in enumerate(part.get("targets", []), 1):
+                names |= {f"{name} of morph target {number}" for name in target}
+            material = model["materials"][part["material"]].get("name") if "material" in part else None
+            found.append((material, names))
+    return found
+
+
+def _lost_vertex_data(before, after):
+    """The names in a part that no part of the result with the same material has all of."""
+    kept, lost = _vertex_data(after), set()
+    for material, names in _vertex_data(before):
+        if (material, names) not in kept:
+            lost |= min((names - others for other, others in kept if other == material), key=len, default=names)
+    return sorted(lost)
+
+
+def _mend_morphed_tangents(path):
+    """gltfpack writes four numbers for each morphed tangent, and glTF allows three. The fourth is always 0, so skip it."""
+    model = _glb_document(path)
+    parts = [part for mesh in model["meshes"] for part in mesh["primitives"]]
+    morphed = {target["TANGENT"] for part in parts for target in part.get("targets", []) if "TANGENT" in target}
+    wrong = [model["accessors"][index] for index in morphed if model["accessors"][index]["type"] == "VEC4"]
+    if not wrong:
+        return
+    for accessor in wrong:
+        accessor["type"] = "VEC3"
+        model["bufferViews"][accessor["bufferView"]].setdefault("byteStride", 16)
+        for limit in ("min", "max"):
+            if limit in accessor:
+                accessor[limit] = accessor[limit][:3]
+    with open(path, "rb") as f:
+        f.seek(12)
+        f.seek(28 + struct.unpack("<I", f.read(4))[0])
+        data = f.read()
+    with open(path, "wb") as f:
+        f.write(_glb(model, data))
+
+
 def compress_textures(inputs, s, out_dir):
     source = inputs["mesh"]["path"]
     if not source.lower().endswith((".glb", ".gltf")):
@@ -109,18 +162,20 @@ def compress_textures(inputs, s, out_dir):
     if kinds & {"image/webp", "image/ktx2"}:
         # gltfpack would pass these through at their old size and quality
         raise ValueError("this model already has WebP or KTX2 textures. Start from the version with PNG or JPEG textures")
-    extra = ["-noq", "-ke", "-ac", "-af", "0", *TEXTURES[s.get("format", "webp")],
+    # -kv keeps what no material uses, such as spare UV sets and tangents
+    extra = ["-noq", "-ke", "-ac", "-af", "0", "-kv", *TEXTURES[s.get("format", "webp")],
              "-tq", str(max(1, round(s.get("quality", 80) / 10)))]
     if s.get("max_size"):
         extra += ["-tl", str(s["max_size"])]
-    if not any("TANGENT" in target for mesh in model.get("meshes", [])
-               for part in mesh["primitives"] for target in part.get("targets", [])):
-        extra.append("-kv")     # keeps spare UV sets, but writes invalid files for morphed tangents
     result = _run(inputs, out_dir, extra, LOSSES)
-    packed = _glb_document(result["mesh"]["path"])
-    lost = sorted(set(model.get("extensions", {})) - set(packed.get("extensions", {})))
+    out = result["mesh"]["path"]
+    _mend_morphed_tangents(out)
+    packed = _glb_document(out)
+    lost = sorted(set(model.get("extensions", {})) - set(packed.get("extensions", {}))) + _lost_vertex_data(model, packed)
     if lost:
+        os.remove(out)
         raise ValueError("this model holds extra data that would be lost: " + ", ".join(lost))
+    result["mesh"]["props"]["bytes"] = os.path.getsize(out)
     before, after = _texture_bytes(model), _texture_bytes(packed)
     if s.get("format", "webp") == "webp" and after >= before:
         raise ValueError(f"the textures are already small: {before} bytes would become {after}. "

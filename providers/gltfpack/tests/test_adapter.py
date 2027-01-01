@@ -222,11 +222,44 @@ class TextureTests(Base):
         self.assertEqual(model["images"][0]["mimeType"], "image/webp")
         self.assertEqual(mesh["props"]["source_texture_bytes"], len(png(64, 64)))
 
-    def test_morphed_tangents_stay_valid(self):
-        _, model, _ = self.compress(self.card(targets=[{"POSITION": 4, "TANGENT": 4}]))
-        for target in model["meshes"][0]["primitives"][0]["targets"]:
-            for index in target.values():
-                self.assertEqual(model["accessors"][index]["type"], "VEC3")
+    def vertex_data(self, path):
+        """{attribute: its numbers}, and the same for each morph target"""
+        with open(path, "rb") as f:
+            length = struct.unpack("<12xI4x", f.read(20))[0]
+            model, data = json.loads(f.read(length)), f.read()[8:]
+
+        def numbers(index):
+            accessor = model["accessors"][index]
+            view, wide = model["bufferViews"][accessor["bufferView"]], int(accessor["type"][-1])
+            start, step = view.get("byteOffset", 0) + accessor.get("byteOffset", 0), view.get("byteStride", wide * 4)
+            return [struct.unpack_from(f"<{wide}f", data, start + n * step) for n in range(accessor["count"])]
+        part = model["meshes"][0]["primitives"][0]
+        return [{name: numbers(index) for name, index in held.items()}
+                for held in (part["attributes"], *part.get("targets", []))]
+
+    def test_morphs_keep_every_attribute(self):
+        for targets in ([{"POSITION": 4, "TANGENT": 4}], [{"POSITION": 4, "NORMAL": 4, "TANGENT": 0}, {"POSITION": 0}],
+                        [{"POSITION": 4, "TEXCOORD_0": 1}]):
+            source = self.card(targets=targets)
+            before = self.vertex_data(source)
+            for fmt in ("webp", "ktx2"):
+                with self.subTest(targets=targets, format=fmt):
+                    after = self.vertex_data(self.compress(source, format=fmt)[0]["path"])
+                    self.assertEqual([set(held) for held in after], [set(held) for held in before])
+                    # The corners can change places, but what belongs to one corner has to stay together.
+                    corners = [sorted(zip(*(held[name] for held in all_held for name in sorted(held))))
+                               for all_held in (before, after)]
+                    self.assertEqual(corners[0], corners[1])
+
+    def test_own_vertex_data_is_not_dropped(self):
+        with open(self.card(), "rb") as f:
+            length = struct.unpack("<12xI4x", f.read(20))[0]
+            model, data = json.loads(f.read(length)), f.read()[8:]
+        model["meshes"][0]["primitives"][0]["attributes"]["_HEAT"] = 0
+        model["buffers"][0]["uri"] = "data:application/octet-stream;base64," + base64.b64encode(data).decode()
+        message = self.message(self.path("heat.gltf", json.dumps(model)))
+        self.assertIn("would be lost: _HEAT", message)
+        self.assertNotIn("TANGENT", message)
 
     def test_shape_compression_keeps_the_new_textures(self):
         mesh, _, image = self.compress(self.card())
