@@ -214,8 +214,10 @@ def _read_css(text):
     for function, name in re.findall(rf"(?<![\w-])({COLOR_FUNCTIONS})\(\s*var\(\s*--([\w-]+)\s*\)", text):
         wraps.setdefault(name, function)
     # Distances look the same: padding can also be 0 5% 10%. So see where a variable is used, and if the file keeps other colours like this.
-    lengths = {name for found in re.finditer(rf"(?<![\w-])[a-z-]*(?:{'|'.join(sorted(LAYOUT))})[a-z-]*\s*:([^;{{}}]*)", text)
+    lengths = {name for found in re.finditer(rf"(?<![\w-])(?:[a-z][a-z-]*)?(?:{'|'.join(sorted(LAYOUT))})[a-z-]*\s*:([^;{{}}]*)", text)
                for name in re.findall(r"var\(\s*--([\w-]+)", found[1])}
+    for _ in range(20):                 # and the variables that those take their value from
+        lengths |= {link for name in lengths for link in re.findall(r"var\(\s*--([\w-]+)", values.get(name, ""))}
     numbers = [(name, BARE_HSL.fullmatch(value)) for name, value in values.items()]
     sure = any(found and (float(found[1]) or not float(found[2]) and not _is_length(name, lengths)) for name, found in numbers) or any(wraps.get(name) in ("hsl", "hsla") for name in values)
     entries, unread = [], []
