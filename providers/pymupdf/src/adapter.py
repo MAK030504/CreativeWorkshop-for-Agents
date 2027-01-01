@@ -814,6 +814,30 @@ def pdf_split_spreads(inp, s, out_dir):
     return {"document": {"path": path, "format": "pdf", "props": props}}
 
 
+def _bookmark_view(doc, xref):
+    """The place on its page that a bookmark leads to, as the PDF writes it, such as /XYZ 0 500 0. Reading it as a point
+    and writing that again moves it on pages that are turned, cropped or do not start at 0."""
+    for key in ("Dest", "A/D"):
+        kind, value = doc.xref_get_key(xref, key)
+        if kind == "xref":
+            kind, value = "array", doc.xref_object(int(value.split()[0]), compressed=True)
+        view = re.fullmatch(r"\[\s*\d+(?:\s+\d+\s+R)?\s*(/\w+[^\[\]()<>]*)\]", value) if kind == "array" else None
+        if view:
+            return view[1]
+        if kind in ("string", "name"):
+            spot = doc.resolve_names().get(value.removeprefix("/") if kind == "name" else value, {})
+            if "to" in spot:
+                return "/XYZ %g %g %g" % (*spot["to"], spot.get("zoom") or 0)
+    return None
+
+
+def _set_bookmarks(doc, bookmarks):
+    doc.set_toc(bookmarks)
+    for xref, (_, _, number, *dest) in zip(doc.get_outline_xrefs(), bookmarks):
+        if dest and dest[0].get("view"):
+            doc.xref_set_key(xref, "A/D", f"[{doc.page_xref(number - 1)} 0 R {dest[0]['view']}]")
+
+
 def _interleaved_bookmarks(docs, places):
     """The bookmarks of both PDFs in the order of the pages they now lead to. A chapter keeps what is below it."""
     chapters = []
@@ -823,6 +847,9 @@ def _interleaved_bookmarks(docs, places):
                 item = [level, title, -1, dest]
             else:
                 item = [level, title, moved[number - 1] + 1 if 0 < number <= len(moved) else -1]
+                if item[2] > 0:
+                    look = {key: dest[key] for key in ("color", "bold", "italic", "collapse") if key in dest}
+                    item.append({**look, "kind": fitz.LINK_GOTO, "view": _bookmark_view(doc, dest["xref"])})
             if level == 1 or not chapters:
                 chapters.append([])
             chapters[-1].append(item)
@@ -880,7 +907,7 @@ def pdf_interleave(inp, s, out_dir, backs):
         # A new document only gets the pages, so what belongs to the whole of each PDF has to be carried over.
         result.set_metadata(front.metadata)
         places = {page: place for place, page in enumerate(pages)}
-        result.set_toc(_interleaved_bookmarks((front, back), (
+        _set_bookmarks(result, _interleaved_bookmarks((front, back), (
             [places[i] for i in range(len(front))], [places[len(front) + i] for i in range(len(back))])))
         _copy_files_and_xmp(front, result)
         _add_files(back, result)

@@ -1294,6 +1294,45 @@ class InterleaveTests(AdapterTestCase):
                 for key in ("description", "filename", "creationDate", "modDate"):
                     self.assertEqual(kept[key], before[key])
 
+    def test_bookmarks_keep_their_place_on_the_page(self):
+        def book(name, named, rotation, cropped):
+            path = os.path.join(self.tmp, name + ".pdf")
+            with fitz.open() as doc:
+                for number in range(2):
+                    page = doc.new_page(width=400, height=600)
+                    if cropped:
+                        doc.xref_set_key(page.xref, "MediaBox", "[50 -30 450 570]")
+                        page.set_cropbox(fitz.Rect(70, 10, 420, 550))
+                    page.set_rotation(rotation)
+                doc.set_toc([[1, name + " A", 1, {"kind": fitz.LINK_GOTO, "bold": True, "color": (1, 0, 0)}],
+                             [2, name + " B", 1], [1, name + " C", 2]])
+                for xref, page, view in zip(doc.get_outline_xrefs(), (0, 0, 1), ("/XYZ 70 500 0", "/XYZ 70 100 2", "/FitH 330")):
+                    doc.xref_set_key(xref, "A/D", f"[{doc.page_xref(page)} 0 R{view}]")
+                if named:
+                    doc.xref_set_key(doc.pdf_catalog(), "Names", "<</Dests<</Names[(there)"
+                                     f"[{doc.page_xref(0)} 0 R/XYZ 70 100 2]]>>>>")
+                    doc.xref_set_key(doc.get_outline_xrefs()[1], "A/D", "(there)")
+                doc.save(path)
+            return path
+
+        def places(path):
+            with fitz.open(path) as doc:
+                raw = [doc.xref_get_key(xref, "A/D")[1].split("R", 1)[-1].strip() for xref in doc.get_outline_xrefs()]
+                return {title: (place, number, {key: value for key, value in dest.items() if key not in ("xref", "page")})
+                        for (_, title, number, dest), place in zip(doc.get_toc(simple=False), raw)}
+
+        for rotation in (0, 90, 180, 270):
+            for cropped in (False, True):
+                for order, pages in (("same", {1: 2, 2: 4}), ("reversed", {1: 4, 2: 2})):
+                    with self.subTest(rotation=rotation, cropped=cropped, order=order):
+                        front, back = (book(name, False, rotation, cropped) for name in ("front", "back"))
+                        expected = {title: (place, 2 * number - 1, dest) for title, (place, number, dest) in places(front).items()}
+                        expected.update({title: (place, pages[number], dest)
+                                         for title, (place, number, dest) in places(back).items()})
+                        named = book("front", True, rotation, cropped)
+                        made = self.interleave(named, back, back_order=order)["result"]["outputs"]["document"]["path"]
+                        self.assertEqual(places(made), expected)
+
     def test_mismatches_report_both_counts_before_writing(self):
         for a, b in [(1, 2), (3, 1)]:
             fronts = self.scan("fronts", range(a))
