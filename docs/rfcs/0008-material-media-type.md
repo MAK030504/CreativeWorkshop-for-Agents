@@ -61,11 +61,17 @@ The backlog suggests MaterialX's `ShaderTranslator`. The prototype uses the same
 
 I rendered 29 of MaterialX's own sample materials before and after, 87 conversions in all, on a sphere under three lights. In 77 the average difference was under 3% of full brightness. Eight of the other ten go to USD Preview Surface, which has no glass, velvet or brushed metal. The last two are a brushed aluminium. I have not opened the results in Blender, Arnold or a game engine.
 
+I also tried the two-material check below, from Standard Surface to glTF PBR, OpenPBR and USD Preview Surface. Both materials kept their names and their connections to the shared graph, the relative picture paths did not change, and the warning named both pictures.
+
 MaterialX has no build for Macs with an Intel processor or for Linux on ARM.
 
 ## Acceptance checks
 
 - Identify `.mtlx` as `Material`, in any mix of upper and lower case, and refuse it at an `Image` or `Data` input.
 - Plan and run a conversion of a file with several materials, and get all of them back under their own names.
-- Keep links to pictures as written, and name them in a warning.
+- Convert a file with two materials that share one node graph, where the graph reads its pictures from relative paths such as `tex/wood.png`. Write the result to a different folder and read it again. A file that passes MaterialX's validation is not enough. Check that:
+  - both materials are there under their own names, and each keeps its own colours and values
+  - every input that came from the shared graph still leads to the same output of that graph, and from there to the same picture. Follow the connections from each material to check this, so that a graph that is present but disconnected fails.
+  - the picture paths are the same text as before. They are not made absolute or changed to fit the new folder.
+  - one warning names each linked picture once and says that the result belongs in the folder of the original. It appears whether or not the pictures can be found from the new folder.
 - Refuse a file that includes another one, and a file from a newer MaterialX version, with advice.
