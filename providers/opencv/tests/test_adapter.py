@@ -1146,6 +1146,19 @@ class DetectFaces(unittest.TestCase):
         self.assertGreater(height, 1200)
         self.assertTrue(x >= 0 and y >= 0 and x + width <= 1650 and y + height <= 1900)
 
+    def test_a_face_cut_off_by_the_edge_stays_inside_the_picture(self):
+        picture = cv2.imread(self.photo)
+        whole = self.run_detect(self.photo)["faces"][0]
+        for cut in (60, 80):            # the face starts near 72, so the first cut leaves it whole
+            with self.subTest(cut=cut):
+                report = self.run_detect(self.save("edge.png", picture[:, cut:]))
+                self.assertEqual(report["count"], 1)
+                face = report["faces"][0]
+                x, y, width, height = face["box"]
+                self.assertAlmostEqual(x, max(0, whole["box"][0] - cut), delta=3)
+                self.assertTrue(y >= 0 and x + width <= report["width"] and y + height <= report["height"])
+                self.assertAlmostEqual(face["points"]["right_eye"][0], whole["points"]["right_eye"][0] - cut, delta=4)
+
     def test_a_phone_photo_is_measured_the_way_it_is_seen(self):
         upright = self.run_detect(self.photo)
         turned = cv2.rotate(cv2.imread(self.photo), cv2.ROTATE_90_COUNTERCLOCKWISE)
