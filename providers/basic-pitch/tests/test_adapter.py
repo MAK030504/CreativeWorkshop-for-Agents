@@ -106,9 +106,16 @@ class BasicPitchTests(unittest.TestCase):
         ends = self.report(self.recording(play([(21, 0.2, 1), (108, 1.5, 1)])))["notes"]
         self.assertEqual({n["name"] for n in ends}, {"A0", "C8"})
 
+    def test_notes_just_outside_the_range_are_left_out(self):
+        take = self.recording(play([(69, 0.25, 0.9), (70, 1.25, 0.9), (71, 2.25, 0.9)]))         # 440, 466.16 and 493.88 Hz
+        self.assertEqual([n["name"] for n in self.report(take)["notes"]], ["A4", "A#4", "B4"])
+        self.assertEqual([n["name"] for n in self.report(take, min_hz=450, max_hz=490)["notes"]], ["A#4"])
+
     def test_an_empty_range_is_explained(self):
-        error = self.invoke(self.recording(play(MELODY)), min_hz=1000, max_hz=100)["error"]
-        self.assertEqual(error["data"]["code"], "setting.invalid")
+        take = self.recording(play(MELODY))
+        for low, high in ((1000, 100), (450, 460)):
+            error = self.invoke(take, min_hz=low, max_hz=high)["error"]
+            self.assertEqual(error["data"]["code"], "setting.invalid")
 
     def test_short_notes_and_unclear_notes_can_be_left_out(self):
         take = self.recording(play(MELODY))

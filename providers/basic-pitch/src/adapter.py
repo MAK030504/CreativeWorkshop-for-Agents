@@ -34,8 +34,10 @@ class Stop(Exception):
         self.fix = fix
 
 
-def _key(hz):
-    return int(np.round(69 + 12 * np.log2(hz / 440)))
+def _keys(min_hz, max_hz):
+    """The lowest and highest piano key inside the range. People write 293.66 for 293.665, so 5% of a step is forgiven."""
+    low, high = (69 + 12 * np.log2(hz / 440) for hz in (min_hz, max_hz))
+    return max(LOWEST, int(np.ceil(low - 0.05))), min(HIGHEST, int(np.floor(high + 0.05)))
 
 
 def _hz(key):
@@ -63,10 +65,9 @@ def _sound(path, work):
 
 def _notes(sound, s, work):
     """(start, end, MIDI note, strength from 0 to 1) of every note, in seconds."""
-    lowest = max(LOWEST, _key(s["min_hz"]))
-    highest = min(HIGHEST, _key(s["max_hz"]))
+    lowest, highest = _keys(s["min_hz"], s["max_hz"])
     if lowest > highest:
-        raise Stop(f"there is no note between {s['min_hz']:g} and {s['max_hz']:g} Hz", "choose a max_hz above min_hz")
+        raise Stop(f"there is no note between {s['min_hz']:g} and {s['max_hz']:g} Hz", "raise max_hz or lower min_hz")
     if not sound.size or np.abs(sound).max() < SILENCE:
         return []
     wav = os.path.join(work, "sound.wav")
