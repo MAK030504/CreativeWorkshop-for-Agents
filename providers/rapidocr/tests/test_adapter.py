@@ -163,6 +163,39 @@ class TestRapidOcrAdapter(unittest.TestCase):
         with fitz.open(result["outputs"]["document"]["path"]) as out:
             self.assertIn("2026", out[0].get_text())
 
+    def test_words_lie_over_the_words_in_the_picture(self):
+        """Blacking out or marking a word goes by its place in the added text."""
+        scan = fitz.open()
+        page = scan.new_page(width=595, height=300)
+        for y, text in ((60, "Invoice for the annual maintenance with one mill"), (120, "Reply to our office before end of June")):
+            page.insert_text((50, y), text, fontname="cour", fontsize=14)
+        real = {word[4]: fitz.Rect(word[:4]) for word in page.get_text("words")}
+        for rotation in (0, 90, 180, 270):
+            for sideways in (False, True):      # a table that reads downwards, on an upright page
+                with self.subTest(rotation=rotation, sideways=sideways):
+                    shown = page.rect if not sideways else fitz.Rect(0, 0, 300, 595)
+                    doc = fitz.open()
+                    sheet = doc.new_page(width=shown.width, height=shown.height)
+                    sheet.insert_image(sheet.rect, pixmap=page.get_pixmap(dpi=200), rotate=270 if sideways else 0)
+                    if rotation:                # the same picture, stored turned and shown upright
+                        flat, doc = doc, fitz.open()
+                        wide, high = (shown.height, shown.width) if rotation % 180 else (shown.width, shown.height)
+                        sheet = doc.new_page(width=wide, height=high)
+                        sheet.show_pdf_page(sheet.rect, flat, 0, rotate=rotation)
+                        sheet.set_rotation(rotation)
+                    result, _ = self._searchable(doc)
+                    found = {word[4]: fitz.Rect(word[:4]) * result[0].rotation_matrix for word in result[0].get_text("words")}
+                    hits = 0
+                    for word, place in real.items():
+                        if sideways:
+                            place = fitz.Rect(300 - place.y1, place.x0, 300 - place.y0, place.x1)
+                        if word in found:
+                            hits += 1
+                            self.assertGreater((found[word].normalize() & place).get_area(), 0.7 * place.get_area(), word)
+                    self.assertGreaterEqual(hits, 8)
+                    if not sideways:            # the engine finds these word by word
+                        self.assertTrue(result[0].search_for("annual maintenance"))
+
     def test_searchable_pdf_keeps_chinese_text(self):
         items = [{"text": "你好世界", "box": [[30, 30], [300, 30], [300, 90], [30, 90]]}]
         with mock.patch.object(adapter, "_run_ocr", return_value=items):

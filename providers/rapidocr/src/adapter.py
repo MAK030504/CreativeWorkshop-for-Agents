@@ -56,17 +56,20 @@ def _load(path):
         return im if tagged else path
 
 
-def _run_ocr(image_input, min_confidence):
-    result, _ = _engine()(image_input)
+def _run_ocr(image_input, min_confidence, letters=False):
+    """The lines of text in a picture. With letters, each line also says where each of its letters stands."""
+    result, _ = _engine()(image_input, **({"return_word_box": True} if letters else {}))
     items = []
     if not result:
         return items
-    for box, text, score in result:
+    for box, text, score, *more in result:
         conf = float(score)
         if conf < min_confidence:
             continue
         pts = [[round(float(x), 1), round(float(y), 1)] for x, y in box]
         items.append({"text": str(text), "confidence": round(conf, 4), "box": pts})
+        if letters and more and "".join(more[1]) == text and len(more[0]) == len(text):
+            items[-1]["letters"] = more[0]
     return items
 
 
@@ -81,7 +84,7 @@ def _page_words(page):
 
 
 def _new_text(text, box, words):
-    """The parts of a recognised line that the page does not hold yet, each with its place in the line, from 0 to 1."""
+    """The parts of a recognised line that the page does not hold yet, each with the number of its first letter."""
     on_line = [(rect, word) for rect, word in words
                if box.y0 < (rect.y0 + rect.y1) / 2 < box.y1 and box.x0 < (rect.x0 + rect.x1) / 2 < box.x1]
     on_line.sort(key=lambda w: w[0].y0 if _is_upright(text, box) else w[0].x0)
@@ -108,7 +111,7 @@ def _new_text(text, box, words):
         elif joined:
             parts[-1] = (f"{parts[-1][0]} {token}", parts[-1][1])
         else:
-            parts.append((token, at / len(text)))
+            parts.append((token, at))
             joined = True
         at += len(token) + 1
         seen += size
@@ -117,6 +120,46 @@ def _new_text(text, box, words):
 
 def _is_upright(text, box):
     return len(text) > 2 and box.height > 1.5 * box.width
+
+
+def _stretches(item, box, upright):
+    """Where the letters of a line start and end along it. Without places from the engine, they share it evenly."""
+    low, high = (box.y0, box.y1) if upright else (box.x0, box.x1)
+    count = len(item["text"])
+    if "letters" not in item:
+        return [(low + (high - low) * i / count, low + (high - low) * (i + 1) / count) for i in range(count)]
+    along = [[point[1 if upright else 0] * item["scale"] for point in letter] for letter in item["letters"]]
+    return [(max(low, min(side)), min(high, max(side))) for side in along]
+
+
+def _write_line(shape, item, box, parts, rotation):
+    """Put each word of a line, invisible, exactly over the word in the picture. Marking, searching and blacking out
+    text go by these places."""
+    upright = _is_upright(item["text"], box)
+    places = _stretches(item, box, upright)
+    turn = (rotation + (270 if upright else 0)) % 360
+    thick = box.width if upright else box.height
+    size = max(4.0, min(72.0, thick * 0.85))
+    drop = thick * 0.2          # letters such as g reach below the line that the others stand on
+    for text, first in parts:
+        # Helvetica stores anything beyond Latin-1 as dots.
+        name = "helv" if all(ord(c) < 256 for c in text) else "china-s"
+        font, end = fitz.Font(name), first - 1
+        for word in text.split(" "):
+            at = end + 1
+            end = at + len(word)
+            if not word:
+                continue
+            start, stop = places[at][0], max(place[1] for place in places[at:end])
+            if end + 1 < first + len(text) and places[end + 1][0] > start:
+                word, stop = word + " ", places[end + 1][0]     # up to the next word, so that a phrase is found as well
+            natural = font.text_length(word, size)
+            squeeze = max(0.1, min(10.0, (stop - start) / natural)) if natural else 1
+            point = fitz.Point(box.x0 + drop, start) if upright else fitz.Point(start, box.y1 - drop)
+            # OCR boxes are in the displayed page; insert_text wants unrotated coordinates.
+            point = point * shape.page.derotation_matrix
+            shape.insert_text(point, word, rotate=turn, fontname=name, fontsize=size, render_mode=3,
+                              morph=(point, fitz.Matrix(1, squeeze) if turn % 180 else fitz.Matrix(squeeze, 1)))
 
 
 def invoke(params):
@@ -154,32 +197,16 @@ def invoke(params):
             for page in doc:
                 pix = page.get_pixmap(dpi=dpi, alpha=False)
                 arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-                items = _run_ocr(arr, min_conf)
+                items = _run_ocr(arr, min_conf, letters=True)
                 words = _page_words(page)
+                shape = page.new_shape()
                 for item in items:
-                    pts = item["box"]
-                    xs = [p[0] for p in pts]
-                    ys = [p[1] for p in pts]
-                    x0 = min(xs) * scale
-                    y1 = max(ys) * scale
-                    box_h = max(4.0, (max(ys) - min(ys)) * scale)
-                    box = fitz.Rect(x0, min(ys) * scale, max(xs) * scale, y1)
+                    xs, ys = ([p[i] * scale for p in item["box"]] for i in (0, 1))
+                    box = fitz.Rect(min(xs), min(ys), max(xs), max(max(ys), min(ys) + 4))
                     parts = _new_text(item["text"], box, words)
-                    upright = _is_upright(item["text"], box)
-                    for text, place in parts:
-                        start = fitz.Point(x0, box.y0 + box.height * place) if upright else \
-                            fitz.Point(x0 + box.width * place, y1)
-                        # OCR boxes are in the displayed page; insert_text wants unrotated coordinates.
-                        page.insert_text(
-                            start * page.derotation_matrix,
-                            text,
-                            rotate=(page.rotation + (270 if upright else 0)) % 360,
-                            # Helvetica stores anything beyond Latin-1 as dots.
-                            fontname="helv" if all(ord(c) < 256 for c in text) else "china-s",
-                            fontsize=max(4.0, min(72.0, (box.width if upright else box_h) * 0.85)),
-                            render_mode=3,
-                        )
+                    _write_line(shape, {**item, "scale": scale}, box, parts, page.rotation)
                     total_lines += bool(parts)
+                shape.commit()
             out = os.path.join(out_dir, "searchable.pdf")
             pages = len(doc)
             doc.save(out, deflate=True, garbage=3)
