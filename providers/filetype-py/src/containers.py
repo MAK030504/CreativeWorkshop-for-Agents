@@ -215,6 +215,10 @@ def plain_picture(sample, size):
     there = sum(map(len, numbers[head:])) if kind[1] == b"1" else len(numbers) - head
     if kind[1] == b"1" and set(b"".join(numbers[head:])) - set(b"01") or there < count and size <= len(sample):
         return None
+    if kind[1] != b"1":
+        most = int(numbers[2][:20])
+        if most > 65535 or any(int(number[:20]) > most for number in numbers[head:head + count]):
+            return None
     extension = {b"1": "pbm", b"2": "pgm", b"3": "ppm"}[kind[1]]
     return extension, PORTABLE + NETPBM[extension], "image"
 

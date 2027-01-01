@@ -173,6 +173,8 @@ class TestFiletypePyAdapter(unittest.TestCase):
                 (b"P3 200 200 255\n" + b"10 20 30\n" * 40000, ("ppm", "image")),        # longer than what is read at first
                 (b"P1 is the most urgent of the three.\n", ("txt", "text")), (b"P2 10 20 is the next step\n", ("txt", "text")),
                 (b"P3 1 1 255 255 0\n", ("txt", "text")), (b"P1 2 1\n1 7\n", ("txt", "text")),
+                (b"P2 1 2 3 4 5", ("txt", "text")), (b"P2 1 2 3 3 0", ("pgm", "image")),          # none above the maximum
+                (b"P2 1 1 70000 5", ("txt", "text")),
                 (b"P2\n", ("txt", "text")), (b"P3 0 0 255\n", ("txt", "text"))):
             self.assertEqual(self.probe(data), expected, data[:40])
 
