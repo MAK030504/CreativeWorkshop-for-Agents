@@ -3,7 +3,7 @@ version: 1.0.0
 title: Turn a texture into KTX2 for games and 3D
 summary: Save a texture as KTX2, which loads fast in game engines and stays compressed in graphics memory, with mipmaps for distant views.
 inputs:
-  image: { type: Image, primary: true, description: "PNG or JPEG texture" }
+  image: { type: Image, primary: true, description: "PNG or JPEG texture; data maps with 8 bits per channel" }
 outputs:
   image: { type: Image, primary: true, description: "KTX2 texture for a game engine or 3D viewer; ordinary picture tools cannot open it" }
 settings:

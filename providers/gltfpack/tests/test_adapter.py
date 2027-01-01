@@ -318,6 +318,21 @@ class PictureTests(Base):
         self.assertLess(len(self.compress(source, quality=1)), len(self.compress(source, quality=100)))
         self.assertEqual(self.compress(source, detailed=True), self.compress(source, detailed=True))
 
+    def test_data_maps_of_16_bits_are_not_flattened(self):
+        def height_map(bits, values):
+            row = b"\0" + b"".join(value.to_bytes(bits // 8, "big") for value in values)
+
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            return self.picture(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", len(values), 64, bits, 0, 0, 0, 0))
+                                + chunk(b"IDAT", zlib.compress(row * 64)) + chunk(b"IEND", b""))
+        ramp, flat = range(256), [0] * 256
+        for values in (ramp, flat):
+            reply = self.invoke("material.convert.ktx2", {"image": height_map(16, values)}, {"kind": "data"})
+            self.assertIn("16 bits per channel", reply["error"]["message"])
+            self.assertIn("image.format.convert", reply["error"]["message"])
+        self.assertNotEqual(self.compress(height_map(8, ramp), kind="data"), self.compress(height_map(8, flat), kind="data"))
+
     def test_pictures_that_would_go_wrong_explain_why(self):
         for order, mark in [("<", b"II*\0"), (">", b"MM\0*")]:
             exif = b"Exif\0\0" + mark + struct.pack(order + "IHHHIHHI", 8, 1, 0x0112, 3, 1, 6, 0, 0)

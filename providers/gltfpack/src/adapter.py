@@ -214,6 +214,9 @@ def compress_picture(inputs, s, out_dir):
         picture = f.read()
     if picture.startswith(b"\x89PNG\r\n\x1a\n"):
         mime = "image/png"
+        if s.get("kind") == "data" and picture[24:25] == b"\x10":       # the bits of each sample
+            raise ValueError("this map has 16 bits per channel and this kind of KTX2 holds 8, so small steps in it would disappear. "
+                             "If 8 bits are enough, run image.format.convert on it first, with format jpeg and quality 100")
     elif picture.startswith(b"\xff\xd8"):
         mime = "image/jpeg"
         if _is_turned(picture):
