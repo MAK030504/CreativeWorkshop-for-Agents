@@ -248,6 +248,33 @@ def _misplaced(typed):
     return len(MISPLACED.findall("".join(text for _, text, _ in typed)))
 
 
+def _lay_flat(doc, numbers):
+    """Draw the turned pages as they are shown, with no rotation left. pdf2docx compares the lines and pictures of a
+    page before it turns them with the size of the page after it, so a table lost its borders and its cells."""
+    turned = [number for number in numbers if doc[number].rotation]
+    if any(next(doc[number].annots(), None) or next(doc[number].widgets(), None) for number in turned):
+        doc.bake()      # notes and form fields become part of the page, and turn with it
+    for number in turned:
+        page = doc[number]
+        crop, top = page.cropbox, page.mediabox.y1      # the crop box counts from the top of the media box
+        wide, high = crop.width, crop.height
+        turn = {90: (0, -1, 1, 0, 0, wide), 180: (-1, 0, 0, -1, wide, high), 270: (0, 1, -1, 0, high, 0)}[page.rotation]
+        matrix = fitz.Matrix(1, 0, 0, 1, -crop.x0, crop.y1 - top) * fitz.Matrix(turn)
+        for xref, *_ in page.annot_xrefs():
+            kind, rect = doc.xref_get_key(xref, "Rect")
+            if kind == "array":
+                moved = fitz.Rect([float(side) for side in rect.strip("[]").split()]) * matrix
+                doc.xref_set_key(xref, "Rect", "[%g %g %g %g]" % tuple(moved))
+        width, height = page.rect.width, page.rect.height
+        contents = doc.get_new_xref()
+        doc.update_object(contents, "<<>>")
+        doc.update_stream(contents, b"q %f %f %f %f %f %f cm\n" % tuple(matrix) + page.read_contents() + b"\nQ")
+        page.set_contents(contents)
+        for name in ("MediaBox", "CropBox"):        # both, because a page inherits the box that it does not have
+            doc.xref_set_key(page.xref, name, f"[0 0 {width:g} {height:g}]")
+        page.set_rotation(0)
+
+
 class _NoteReader(fitz.mupdf.FzDevice2):
     """Collects the notes about letters, one for every piece of text in the order of drawing.
 
@@ -909,6 +936,7 @@ def convert_pdf_to_docx(inp, s, out_dir):
                                  f"{pages}-page PDF: start_page counts from 0 and end_page is not included")
             for number in range(pages)[start_page:end]:
                 _turn_upright(cv.fitz_doc[number])
+            _lay_flat(cv.fitz_doc, range(pages)[start_page:end])
             # by default a page that fails is left out without a word
             original = library_docx.add_hyperlink
             try:

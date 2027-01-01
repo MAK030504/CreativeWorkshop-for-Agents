@@ -84,6 +84,52 @@ class Pdf2DocxTests(unittest.TestCase):
                     paragraphs = [p.text.strip() for p in self.convert(self.report(angle, rotation)).paragraphs]
                     self.assertEqual([p for p in paragraphs if p], LINES)
 
+    def test_keeps_tables_links_and_notes_on_turned_pages(self):
+        cells = [["Item", "Qty", "Price"], ["Apples", "2", "1,200.50"], ["Pears", "7", "3.00"], ["Plums", "10", "4.50"]]
+        sheet = fitz.open()
+        page = sheet.new_page(width=700, height=450)
+        page.insert_text((50, 40), "Quarterly report", fontsize=18)
+        page.insert_text((50, 80), "A wide page, drawn sideways on tall paper and turned for the reader.")
+        for i, row in enumerate(cells):
+            for text, left, right in zip(row, (50, 200, 260), (200, 260, 350)):
+                page.draw_rect(fitz.Rect(left, 130 + 24 * i, right, 154 + 24 * i))
+                page.insert_text((left + 4, 146 + 24 * i), text, fontsize=10)
+        page.insert_text((50, 300), "Read more on the website")
+
+        def report(rotation, offset, cropped):
+            def draw(pdf):
+                turned = pdf.new_page(width=450 if rotation % 180 else 700, height=700 if rotation % 180 else 450)
+                turned.show_pdf_page(turned.rect, sheet, 0, rotate=rotation)
+                turned.set_rotation(rotation)
+                back = turned.derotation_matrix
+                turned.insert_link({"kind": fitz.LINK_URI, "uri": "https://example.com",
+                                    "from": fitz.Rect(48, 288, 200, 304) * back})
+                turned.add_highlight_annot(fitz.Rect(50, 24, 180, 44) * back)
+                if cropped:
+                    turned.set_cropbox(fitz.Rect(20, 10, 690, 440) * back)
+                if offset:      # pages cut out of a larger sheet do not start at 0
+                    wide, high = turned.mediabox.width, turned.mediabox.height
+                    for note in turned.annot_xrefs():
+                        if rect := pdf.xref_get_key(note[0], "Rect")[1]:
+                            x0, y0, x1, y1 = (float(side) for side in rect.strip("[]").split())
+                            pdf.xref_set_key(note[0], "Rect", f"[{x0 + 100} {y0 - 50} {x1 + 100} {y1 - 50}]")
+                    turned.set_contents(turned.get_contents()[0])
+                    pdf.update_stream(turned.get_contents()[0], b"q 1 0 0 1 100 -50 cm " + turned.read_contents() + b" Q")
+                    pdf.xref_set_key(turned.xref, "MediaBox", f"[100 -50 {100 + wide} {high - 50}]")
+            return draw
+
+        for rotation in (0, 90, 180, 270):
+            for offset, cropped in ((False, False), (True, False), (False, True)):
+                with self.subTest(rotation=rotation, offset=offset, cropped=cropped):
+                    document = self.convert(report(rotation, offset, cropped))
+                    self.assertEqual([[[cell.text.strip() for cell in row.cells] for row in table.rows]
+                                      for table in document.tables], [cells])
+                    text = " ".join(" ".join(p.text.split()) for p in document.paragraphs).strip()
+                    self.assertEqual(" ".join(text.split()), "Quarterly report A wide page, drawn sideways on tall paper "
+                                     "and turned for the reader. Read more on the website")
+                    self.assertIn("https://example.com", [r.target_ref for r in document.part.rels.values() if r.is_external])
+                    self.assertEqual(document.sections[0].page_width.pt, 670 if cropped else 700)
+
     def test_keeps_table_headings_that_read_downwards(self):
         def draw(pdf):
             page = pdf.new_page()
