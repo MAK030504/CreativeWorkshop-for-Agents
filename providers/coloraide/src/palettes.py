@@ -192,6 +192,9 @@ def read_gpl(text):
 
 COLOR_FUNCTIONS = r"(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)"
 NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?"
+BARE_HSL = re.compile(rf"({NUMBER})(?:deg)?[\s,]+({NUMBER})%[\s,]+{NUMBER}%\s*(?:/\s*{NUMBER}%?)?")
+LAYOUT = {"basis", "columns", "gap", "gutter", "height", "indent", "inset", "margin", "offset", "origin", "padding", "position", "radius",
+          "rows", "size", "space", "spacing", "translate", "width"}
 SPACES = {"lab": "lab", "oklab": "oklab", "lch": "lch", "oklch": "oklch", "hsl": "hsl", "hwb": "hwb", "srgb": "srgb",
           "srgb-linear": "srgb-linear", "display-p3": "display-p3", "xyz": "xyz-d65", "xyz-d65": "xyz-d65", "xyz-d50": "xyz-d50"}
 
@@ -210,18 +213,29 @@ def _read_css(text):
     wraps = {}
     for function, name in re.findall(rf"(?<![\w-])({COLOR_FUNCTIONS})\(\s*var\(\s*--([\w-]+)\s*\)", text):
         wraps.setdefault(name, function)
+    # Distances look the same: padding can also be 0 5% 10%. So see where a variable is used, and if the file keeps other colours like this.
+    lengths = {name for found in re.finditer(rf"(?<![\w-])[a-z-]*(?:{'|'.join(sorted(LAYOUT))})[a-z-]*\s*:([^;{{}}]*)", text)
+               for name in re.findall(r"var\(\s*--([\w-]+)", found[1])}
+    numbers = [BARE_HSL.fullmatch(value) for name, value in values.items() if not _is_length(name, lengths)]
+    sure = any(found and (float(found[1]) or not float(found[2])) for found in numbers) or any(wraps.get(name) in ("hsl", "hsla") for name in values)
     entries, unread = [], []
     for name in values:
-        color = _css_color(name, values, wraps)
+        color = _css_color(name, values, wraps, lengths, sure)
         if color:
             entries.append(entry_of(color, name=name))
-        elif re.match(COLOR_FUNCTIONS + r"\(", values[name]):
+        elif re.match(COLOR_FUNCTIONS + r"\(", values[name]) or BARE_HSL.fullmatch(values[name]) and not _is_length(name, lengths):
             unread.append(f"--{name}: {' '.join(values[name].split())[:60]}")
     found = {entry["name"] for entry in entries}
     return entries, [f"another value of --{name}" for name in again if name in found] + unread
 
 
-def _css_color(name, values, wraps):
+def _is_length(name, lengths):
+    """Whether a variable is for distances and not for a colour, by where it is used and by its name."""
+    words = set(re.split(r"[-_]", name.lower()))
+    return name in lengths or bool(words & LAYOUT) and not words & {"color", "colour"}
+
+
+def _css_color(name, values, wraps, lengths, sure):
     value = _filled_in(f"var(--{name})", values)
     if value is None:
         return None
@@ -229,13 +243,17 @@ def _css_color(name, values, wraps):
     if color:
         return color
     # Themes for Tailwind keep only the numbers of a colour, such as 222.2 47.4% 11.2%, to add an opacity later.
+    length = _is_length(name, lengths)
     while name not in wraps and (link := re.fullmatch(r"var\(\s*--([\w-]+)\s*\)", values.get(name, ""))):
         name = link[1]          # named after another variable, whose use tells what its numbers mean
     function = wraps.get(name)
     parts = re.split(r"[\s,]+", value.partition("/")[0].strip())
     if not function:
-        if re.fullmatch(rf"{NUMBER}(?:deg)?[\s,]+{NUMBER}%[\s,]+{NUMBER}%\s*(?:/\s*{NUMBER}%?)?", value):
-            function = "hsl"
+        bare = BARE_HSL.fullmatch(value)
+        if length or _is_length(name, lengths):
+            return None
+        if bare:        # 0 is the only distance without a unit, so any other first number is a hue
+            function = "hsl" if sure or float(bare[1]) or not float(bare[2]) else None
         elif "color" in re.split(r"[-_]", name) and re.fullmatch(r"\d{1,3}(?:(?:\s+|\s*,\s*)\d{1,3}){2}", value) \
                 and all(int(part) <= 255 for part in parts):
             function = "rgb"
@@ -318,7 +336,8 @@ def _css_mix(parts):
     whole = sum(shares)
     if not whole:
         return None
-    mixed = colors[0].mix(colors[1], shares[1] / whole, space=SPACES[way[1]], hue=way[2] or "shorter", premultiplied=True)
+    mixed = colors[0].mix(colors[1], shares[1] / whole, space=SPACES[way[1]], hue=way[2] or "shorter", premultiplied=True,
+                          powerless=True)           # white, gray and black have no hue, also when they are written with one
     return mixed.set("alpha", mixed.alpha(nans=False) * min(1, whole / 100))
 
 

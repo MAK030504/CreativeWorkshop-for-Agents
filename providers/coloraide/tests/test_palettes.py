@@ -146,6 +146,27 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual(colors[2]["alpha"], 0.5)
         self.assertEqual(report["not_read"], ["another value of --background"])
 
+    def test_css_distances_are_no_colours(self):
+        def read(css):
+            colors, report = self.convert(css, "css")
+            return {c["name"]: c["hex"] for c in colors}, report["not_read"]
+
+        self.assertEqual(read(":root { --card-padding: 0 5% 10%; --brand: #abc }"), ({"brand": "#aabbcc"}, []))
+        # the same numbers, and only the name or the use tells what they are
+        self.assertEqual(read(":root { --card-padding: 0 5% 10%; --card: 0 5% 10%; --inner: 0 5% 10%; --ring: 215 20% 65% } p { padding: var(--inner) }")[0],
+                         {"card": "#1b1818", "ring": "#94a3b8"})
+        self.assertEqual(read(":root { --card: 0 5% 10%; } p { color: hsl(var(--card)) }")[0], {"card": "#1b1818"})
+        self.assertEqual(read(":root { --gap-color: 0 0% 100% }")[0], {"gap-color": "#ffffff"})
+        # nothing in the file tells, so the report does
+        self.assertEqual(read(":root { --card: 0 5% 10%; --brand: #abc }"), ({"brand": "#aabbcc"}, ["--card: 0 5% 10%"]))
+
+    def test_css_mixes_with_a_colour_without_a_hue(self):
+        colors, _ = self.convert(""":root { --a: color-mix(in oklch, oklch(0.6 0.2 260), white); --b: color-mix(in oklch, oklch(0.6 0.2 260), oklch(1 0 0));
+            --c: color-mix(in hsl, black, hsl(200 80% 50%)); --d: color-mix(in hsl, hsl(0 0% 0%), hsl(200 80% 50%)) }""", "css")
+        self.assertEqual(colors[0]["hex"], "#98bffe")
+        self.assertEqual(colors[0]["hex"], colors[1]["hex"])
+        self.assertEqual(colors[2]["hex"], colors[3]["hex"])
+
     def test_css_colours_made_from_others(self):
         colors, report = self.convert("""
             :root { --primary: 222.2 47.4% 11.2%; --solid: hsl(var(--primary)); --soft: hsl(var(--primary) / 0.25);
