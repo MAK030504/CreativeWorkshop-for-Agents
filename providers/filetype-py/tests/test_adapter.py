@@ -166,6 +166,16 @@ class TestFiletypePyAdapter(unittest.TestCase):
                 (b"\x0b\x77" + bytes(range(200)), ("bin", "binary")), (b"G" + bytes(600), ("bin", "binary"))):
             self.assertEqual(self.probe(data), expected)
 
+    def test_pictures_written_as_numbers_are_told_from_text(self):
+        for data, expected in (
+                (b"P3\n1 1\n255\n255 0 0\n", ("ppm", "image")), (b"P2\n# a note, 1 of 2\n2 1\n15\n0 15\n", ("pgm", "image")),
+                (b"P1\n3 2\n101\n010\n", ("pbm", "image")), (b"P1 3 1 1 0 1", ("pbm", "image")),
+                (b"P3 200 200 255\n" + b"10 20 30\n" * 40000, ("ppm", "image")),        # longer than what is read at first
+                (b"P1 is the most urgent of the three.\n", ("txt", "text")), (b"P2 10 20 is the next step\n", ("txt", "text")),
+                (b"P3 1 1 255 255 0\n", ("txt", "text")), (b"P1 2 1\n1 7\n", ("txt", "text")),
+                (b"P2\n", ("txt", "text")), (b"P3 0 0 255\n", ("txt", "text"))):
+            self.assertEqual(self.probe(data), expected, data[:40])
+
     def test_checksums_are_compared_with_the_right_algorithm(self):
         with open(self.png, "rb") as f:
             data = f.read()

@@ -7,6 +7,8 @@ AUDIO_GUID = bytes.fromhex("409e69f84d5bcf11a8fd00805f5c442b")
 VIDEO_GUID = bytes.fromhex("c0ef19bc4d5bcf11a8fd00805f5c442b")
 STREAM_GUID = bytes.fromhex("9107dcb7b7a9cf118ee600c00c205365")
 MATROSKA_TRACKS = 0x1654AE6B
+PORTABLE = "image/x-portable-"
+NETPBM = {"pbm": "bitmap", "pgm": "graymap", "ppm": "pixmap", "pam": "arbitrarymap"}
 AC3_RATES = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640)
 
 
@@ -196,6 +198,27 @@ def _ac3(sample):
     return sample[2 * words:2 * words + 2] in (b"\x0b\x77", b"")
 
 
+def plain_picture(sample, size):
+    """The Netpbm pictures that are written out as numbers, which makes them text. Ordinary text can start with P1 to
+    P3 as well, so everything after that has to be a number, and there must be enough of them for the picture."""
+    kind = re.match(rb"P([123])\s", sample)
+    if not kind:
+        return None
+    numbers = re.sub(rb"#[^\r\n]*", b" ", sample[2:]).split()
+    if not all(map(bytes.isdigit, numbers)):
+        return None
+    head = 2 if kind[1] == b"1" else 3
+    if len(numbers) < head or not all(0 < int(number[:20]) for number in numbers[:head]):
+        return None
+    count = int(numbers[0][:20]) * int(numbers[1][:20]) * (3 if kind[1] == b"3" else 1)
+    # The dots of a bitmap need no space between them.
+    there = sum(map(len, numbers[head:])) if kind[1] == b"1" else len(numbers) - head
+    if kind[1] == b"1" and set(b"".join(numbers[head:])) - set(b"01") or there < count and size <= len(sample):
+        return None
+    extension = {b"1": "pbm", b"2": "pgm", b"3": "ppm"}[kind[1]]
+    return extension, PORTABLE + NETPBM[extension], "image"
+
+
 def other_signature(path, sample):
     """Common files the signature library does not know."""
     if sample[:4] == b"v/1\x01":
@@ -204,11 +227,10 @@ def other_signature(path, sample):
         return "hdr", "image/vnd.radiance", "image"
     if sample[:4] == b"qoif":
         return "qoi", "image/qoi", "image"
-    kind = re.match(rb"P([1-7])\s(?:\s|#[^\n]*\n)*(?:\d+\s+\d+\s|WIDTH\s)", sample)
+    kind = re.match(rb"P([4-7])\s(?:\s|#[^\n]*\n)*(?:\d+\s+\d+\s|WIDTH\s)", sample)
     if kind:
-        extension = {b"1": "pbm", b"4": "pbm", b"2": "pgm", b"5": "pgm", b"7": "pam"}.get(kind[1], "ppm")
-        return extension, "image/x-portable-" + {"pbm": "bitmap", "pgm": "graymap", "pam": "arbitrarymap",
-                                                 "ppm": "pixmap"}[extension], "image"
+        extension = {b"4": "pbm", b"5": "pgm", b"7": "pam"}.get(kind[1], "ppm")
+        return extension, PORTABLE + NETPBM[extension], "image"
     if sample[:4] == b".snd":
         return "au", "audio/basic", "audio"
     if sample[:4] == b"caff":
