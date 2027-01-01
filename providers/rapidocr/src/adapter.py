@@ -12,6 +12,8 @@ import numpy as np
 from PIL import ExifTags, Image, ImageDraw, ImageOps
 from rapidocr_onnxruntime import RapidOCR
 
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 _OCR = None
 
 

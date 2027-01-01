@@ -13,6 +13,8 @@ from importlib.metadata import version
 import vtracer
 from PIL import ExifTags, Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 CURVES = {"smooth": "spline", "polygon": "polygon", "pixel": "pixel"}
 LEVELS = 10
 NEARLY_SOLID = 247

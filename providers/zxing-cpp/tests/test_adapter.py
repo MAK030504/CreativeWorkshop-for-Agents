@@ -2,6 +2,7 @@
 
     .cw/envs/zxing-cpp/bin/python -I providers/zxing-cpp/tests/test_adapter.py
 """
+import io
 import json
 import os
 import subprocess
@@ -142,6 +143,17 @@ class ReadCodes(unittest.TestCase):
         with open(path, "wb") as f:
             f.write(b"not a picture")
         self.assertEqual(self.ask(path)[0]["error"]["data"]["code"], "input.unreadable")
+
+
+class LargePhotoTests(unittest.TestCase):
+    def test_a_photo_of_200_megapixels_opens_and_a_far_larger_file_does_not(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+        import adapter  # noqa: F401
+        # Pillow checks the size as it opens a file, before the pixels, so a header is enough.
+        with Image.open(io.BytesIO(b"P5 16320 12240 255\n")) as photo:
+            self.assertEqual(photo.size, (16320, 12240))
+        with self.assertRaises(Image.DecompressionBombError):
+            Image.open(io.BytesIO(b"P5 40000 40000 255\n"))
 
 
 if __name__ == "__main__":

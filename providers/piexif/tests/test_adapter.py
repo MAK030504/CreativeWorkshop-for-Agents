@@ -913,5 +913,14 @@ class TestPiexifAdapter(unittest.TestCase):
                 self.assertEqual(tags[tag].encode("latin-1").decode("utf-8"), expected)
 
 
+class LargePhotoTests(unittest.TestCase):
+    def test_a_photo_of_200_megapixels_opens_and_a_far_larger_file_does_not(self):
+        # Pillow checks the size as it opens a file, before the pixels, so a header is enough.
+        with Image.open(io.BytesIO(b"P5 16320 12240 255\n")) as photo:
+            self.assertEqual(photo.size, (16320, 12240))
+        with self.assertRaises(Image.DecompressionBombError):
+            Image.open(io.BytesIO(b"P5 40000 40000 255\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

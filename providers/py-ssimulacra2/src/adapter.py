@@ -186,6 +186,9 @@ def main():
             resp = _error(rid, "provider.unsupported", f"{PROVIDER} does not implement {exc}", "check machine.yaml bindings")
         except Unsupported as exc:
             resp = _error(rid, "input.unsupported", str(exc), "use a still picture of at least 16x16 pixels, AVIF or WebP for transparency, or a lower match")
+        except Image.DecompressionBombError:
+            resp = _error(rid, "input.unsupported", "this picture has more pixels than this tool can hold in memory",
+                          "make it smaller with image.geometry.scale first")
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid image")
         sys.stdout.write(json.dumps(resp) + "\n")

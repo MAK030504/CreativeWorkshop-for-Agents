@@ -13,6 +13,8 @@ import spandrel
 import torch
 from PIL import Image, ImageOps
 
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 MODEL = "RealESRGAN_x4plus.safetensors"
 TILE, PAD = 256, 48           # tiles of 256 pixels, each seen with 48 more on every side so the seams match
 MAX_SIDE, MAX_PIXELS = 16384, 64_000_000

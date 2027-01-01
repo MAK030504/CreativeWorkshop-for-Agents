@@ -13,6 +13,8 @@ import numpy as np
 from PIL import Image, ImageCms, ImageOps
 
 PROVIDER = "colour-science"
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 
 
 BLOCK = 1 << 18     # pixels graded at a time: the interpolation needs about 450 bytes for each

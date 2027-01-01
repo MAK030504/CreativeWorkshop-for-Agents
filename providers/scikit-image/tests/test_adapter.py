@@ -1,4 +1,5 @@
 """Provider tests for scikit-image adapter."""
+import io
 import json
 import math
 import os
@@ -1581,6 +1582,45 @@ class PaintByNumbers(AdapterTestCase):
     def test_the_same_photo_gives_the_same_page(self):
         with Image.open(IMG) as picture:
             self.assertEqual(self.draw(picture)[0], self.draw(picture)[0])
+
+
+class LargePhotoTests(AdapterTestCase):
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, os.path.dirname(ADAPTER))
+        import adapter
+        self.adapter = adapter
+
+    def test_comparing_in_strips_gives_the_scores_of_the_whole_picture(self):
+        noise = np.random.default_rng(3)
+        for height, width, layers in ((41, 30, 3), (43, 9, 3), (50, 21, 4), (8, 8, 3), (7, 40, 3), (5, 30, 3), (1, 1, 3), (1, 12, 3)):
+            one = noise.random((height, width, layers))
+            two = np.clip(one + noise.normal(0, 0.1, one.shape), 0, 1)
+            win = min(7, height, width)
+            win -= 1 - win % 2
+            whole = skimage.metrics.structural_similarity(one, two, data_range=1.0, channel_axis=-1, win_size=win,
+                                                          use_sample_covariance=win > 1)
+            for strip in (1, 10 * width, 1_000_000):
+                with self.subTest(size=(height, width, layers), strip=strip), mock.patch.object(self.adapter, "STRIP", strip):
+                    mse, ssim = self.adapter._scores(lambda a, b: one[a:b], lambda a, b: two[a:b], height, width)
+                    self.assertAlmostEqual(mse, float(((one - two) ** 2).mean()), places=12)
+                    self.assertAlmostEqual(ssim, float(whole), places=10)
+
+    def test_a_photo_of_200_megapixels_opens_to_be_compared_and_a_far_larger_file_does_not(self):
+        # Pillow checks the size as it opens a file, before the pixels, so a header is enough.
+        with self.adapter._phone_photos():
+            with Image.open(io.BytesIO(b"P5 16320 12240 255\n")) as photo:
+                self.assertEqual(photo.size, (16320, 12240))
+            with self.assertRaises(Image.DecompressionBombError):
+                Image.open(io.BytesIO(b"P5 40000 40000 255\n"))
+
+    def test_the_other_tools_say_what_to_do_with_a_photo_that_is_too_large(self):
+        photo = os.path.join(self.tmp, "photo.pgm")
+        with open(photo, "wb") as f:
+            f.write(b"P5 16320 12240 255\n")
+        error = self.invoke("image.filter.denoise@1", path=photo)["error"]["data"]
+        self.assertEqual(error["code"], "input.unsupported")
+        self.assertIn("image.geometry.scale", error["fix"])
 
 
 if __name__ == "__main__":

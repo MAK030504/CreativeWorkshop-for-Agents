@@ -20,6 +20,8 @@ import slices  # noqa: E402
 import voxelize  # noqa: E402
 
 PROVIDER = "trimesh"
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 
 
 def _triangle_colors(mesh):

@@ -1,4 +1,5 @@
 """Provider tests for colour-science LUT adapter."""
+import io
 import json
 import os
 import shutil
@@ -285,6 +286,17 @@ class ColourScienceTests(unittest.TestCase):
         icc[128:] = bytes(len(icc) - 128)
         result = self.grade(Image.new("RGB", (8, 8), "white"), {"preset": "warm"}, icc_profile=bytes(icc))
         self.assertEqual(result.size, (8, 8))
+
+
+class LargePhotoTests(unittest.TestCase):
+    def test_a_photo_of_200_megapixels_opens_and_a_far_larger_file_does_not(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+        import adapter  # noqa: F401
+        # Pillow checks the size as it opens a file, before the pixels, so a header is enough.
+        with Image.open(io.BytesIO(b"P5 16320 12240 255\n")) as photo:
+            self.assertEqual(photo.size, (16320, 12240))
+        with self.assertRaises(Image.DecompressionBombError):
+            Image.open(io.BytesIO(b"P5 40000 40000 255\n"))
 
 
 if __name__ == "__main__":

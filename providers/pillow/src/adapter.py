@@ -42,6 +42,8 @@ from print_sheet import print_sheet  # noqa: E402
 from sheet_panels import panel_rectangles  # noqa: E402
 
 PROVIDER = "pillow"
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 
 
 # ---------------------------------------------------------------- helpers

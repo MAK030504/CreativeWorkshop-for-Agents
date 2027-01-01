@@ -154,6 +154,14 @@ class VisuallyLosslessTests(unittest.TestCase):
         self.assertIn("too small", self.call(tiny)["error"]["message"])
         self.assertEqual(self.call(self.path, capability="image.nope@1")["error"]["data"]["code"], "provider.unsupported")
 
+    def test_a_photo_that_is_too_large_says_what_to_do(self):
+        path = os.path.join(self.tmp, "photo.pgm")
+        with open(path, "wb") as f:
+            f.write(b"P5 16320 12240 255\n")
+        error = self.call(path)["error"]["data"]
+        self.assertEqual(error["code"], "input.unsupported")
+        self.assertIn("image.geometry.scale", error["fix"])
+
 
 if __name__ == "__main__":
     unittest.main()

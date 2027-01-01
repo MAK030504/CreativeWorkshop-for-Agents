@@ -1,4 +1,5 @@
 """scikit-image provider: speaks provider-protocol@1 for classical vision filters & metrics."""
+import contextlib
 import io as memory
 import glob
 import json
@@ -47,6 +48,7 @@ def _find_picture_readers():
 _find_picture_readers()
 
 PROVIDER = "scikit-image"
+STRIP = 8_000_000        # pixels compared at a time
 # Phones often store a photo sideways with an EXIF orientation tag; these turn it the way viewers show it.
 UPRIGHT = {
     2: lambda a: a[:, ::-1],
@@ -82,7 +84,24 @@ def _read(path):
     return (arr[0] if arr.ndim == 4 else arr), False     # every GIF comes as a stack of frames, even with one
 
 
+@contextlib.contextmanager
+def _phone_photos():
+    """Open photos of 200 megapixels, as some phones save. Pillow stops at twice this number, so a file made to fill
+    the memory is still refused. The other tools here need more memory for such a photo than most computers have."""
+    usual, Image.MAX_IMAGE_PIXELS = Image.MAX_IMAGE_PIXELS, 128_000_000
+    try:
+        yield
+    finally:
+        Image.MAX_IMAGE_PIXELS = usual
+
+
 def _load_rgb(path):
+    rgb, alpha = _pixels(path)
+    return depth.unit(rgb), None if alpha is None else depth.unit(alpha)
+
+
+def _pixels(path):
+    """The colours and the transparency as the file stores them, upright."""
     arr, several = _read(path)
     alpha = turn = None
     if arr.ndim == 2 or (arr.ndim == 3 and arr.dtype == np.uint8):
@@ -109,7 +128,7 @@ def _load_rgb(path):
         rgb = arr[:, :, :3]
     if turn:
         rgb, alpha = turn(rgb), None if alpha is None else turn(alpha)
-    return depth.unit(rgb), None if alpha is None else depth.unit(alpha)
+    return rgb, alpha
 
 
 def _spread(rgb, alpha):
@@ -477,30 +496,67 @@ def enhance_low_light(inp, s, out_dir):
     return made
 
 
-def analyze_compare(inp, s, out_dir):
-    rgb1, alpha1 = _load_rgb(inp)
-    ref_path = str(s.get("reference") or "").strip()
-    rgb2, alpha2 = _load_rgb(ref_path) if ref_path else (rgb1, alpha1)
-    if any(a is not None and a.min() < 1 for a in (alpha1, alpha2)):
-        # compare what is visible: alpha itself, and colour weighted by it
-        rgb1, rgb2 = (np.dstack([c, np.ones(c.shape[:2])]) if a is None else np.dstack([c * a[..., None], a])
-                      for c, a in ((rgb1, alpha1), (rgb2, alpha2)))
-    same_size = rgb2.shape[:2] == rgb1.shape[:2]
-    if not same_size:
-        rgb2 = transform.resize(rgb2, rgb1.shape[:2], anti_aliasing=True, preserve_range=True)
-    mse = float(metrics.mean_squared_error(rgb1, rgb2))
-    psnr = float(metrics.peak_signal_noise_ratio(rgb1, rgb2, data_range=1.0)) if mse > 0 else 100.0
-    win = min(7, rgb1.shape[0], rgb1.shape[1])
+def _comparable(rgb, alpha, weigh):
+    """Colours from 0 to 1. With `weigh`, what is visible: colour weighted by the transparency, and the transparency."""
+    rgb = depth.unit(rgb)
+    if not weigh:
+        return rgb
+    if alpha is None:
+        return np.dstack([rgb, np.ones(rgb.shape[:2])])
+    alpha = depth.unit(alpha)
+    return np.dstack([rgb * alpha[..., None], alpha])
+
+
+def _scores(first, second, height, width):
+    """The mean squared error and the SSIM of two pictures, read in strips: a 200-megapixel photo fills the memory at once.
+
+    `first` and `second` give the rows from one number up to another.
+    """
+    win = min(7, height, width)
     win -= 1 - win % 2  # odd, and no larger than the image
-    ssim = float(metrics.structural_similarity(rgb1, rgb2, data_range=1.0, channel_axis=-1, win_size=win,
-                                               use_sample_covariance=win > 1))  # one pixel has no sample variance
+    edge = win // 2     # the outermost pixels have no full window around them, and SSIM leaves them out
+    rows = max(win, STRIP // width)
+    squares = likeness = 0.0
+    for top in range(0, height, rows):
+        bottom = min(height, top + rows)
+        start, stop = max(0, top - edge), min(height, bottom + edge)
+        if stop - start < win:      # a last strip lower than the window: take more rows above it
+            start = stop - win
+        one, two = first(start, stop), second(start, stop)
+        squares += float(((one[top - start:bottom - start] - two[top - start:bottom - start]) ** 2).sum())
+        _, seen = metrics.structural_similarity(one, two, data_range=1.0, channel_axis=-1, win_size=win, full=True,
+                                                use_sample_covariance=win > 1)  # one pixel has no sample variance
+        seen = seen[max(top, edge) - start:min(bottom, height - edge) - start, edge:width - edge]
+        likeness += float(seen.sum())
+    layers = one.shape[2]
+    return squares / (height * width * layers), likeness / ((height - 2 * edge) * (width - 2 * edge) * layers)
+
+
+def analyze_compare(inp, s, out_dir):
+    ref_path = str(s.get("reference") or "").strip()
+    with _phone_photos():
+        rgb1, alpha1 = _pixels(inp)
+        rgb2, alpha2 = _pixels(ref_path) if ref_path else (rgb1, alpha1)
+    weigh = any(a is not None and depth.unit(a.min(keepdims=True)).min() < 1 for a in (alpha1, alpha2))
+    height, width = rgb1.shape[:2]
+    same_size = rgb2.shape[:2] == (height, width)
+
+    def rows(rgb, alpha):
+        return lambda start, stop: _comparable(rgb[start:stop], None if alpha is None else alpha[start:stop], weigh)
+
+    first, second = rows(rgb1, alpha1), rows(rgb2, alpha2)
+    if not same_size:
+        resized = transform.resize(_comparable(rgb2, alpha2, weigh), (height, width), anti_aliasing=True, preserve_range=True)
+        second = lambda start, stop: resized[start:stop]    # noqa: E731
+    mse, ssim = _scores(first, second, height, width)
+    psnr = 10 * math.log10(1 / mse) if mse > 0 else 100.0
     report = {
         "ssim": round(ssim, 6),
         "psnr_db": round(psnr, 4),
         "mse": round(mse, 8),
         "identical": same_size and mse == 0.0,
-        "width": int(rgb1.shape[1]),
-        "height": int(rgb1.shape[0]),
+        "width": int(width),
+        "height": int(height),
     }
     out = os.path.join(out_dir, "compare.json")
     with open(out, "w", encoding="utf-8") as f:
@@ -734,6 +790,9 @@ def main():
             resp = _error(rid, "provider.unsupported", f"scikit-image does not implement {exc}", "check machine.yaml bindings")
         except SingleFrameRequired as exc:
             resp = _error(rid, "provider.failed", str(exc), "choose one still frame, page or view for the indicated input")
+        except Image.DecompressionBombError:
+            resp = _error(rid, "input.unsupported", "this picture has more pixels than this tool can hold in memory",
+                          "make it smaller with image.geometry.scale first")
         except Exception as exc:
             resp = _error(rid, "provider.failed", f"{type(exc).__name__}: {exc}", "check that the input is a valid image")
         sys.stdout.write(json.dumps(resp) + "\n")

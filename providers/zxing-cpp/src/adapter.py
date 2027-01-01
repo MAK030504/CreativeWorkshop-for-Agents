@@ -10,6 +10,8 @@ import zxingcpp
 from PIL import Image, ImageOps
 
 PROVIDER, VERSION = "zxing-cpp", "3.2.3"
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 SMALL = 800         # pictures up to this size are also read enlarged: their bars can be a pixel wide
 
 

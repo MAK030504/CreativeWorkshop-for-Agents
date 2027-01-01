@@ -11,6 +11,8 @@ from PIL import Image, ImageCms, ImageOps
 from img2texture import image_to_seamless
 
 PROVIDER = "img2texture"
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 
 
 def _from_32bit(image):

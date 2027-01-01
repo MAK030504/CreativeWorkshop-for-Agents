@@ -11,6 +11,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import ExifTags, Image, ImageChops, ImageCms, ImageColor, ImageFilter, ImageOps
 
+# Some phones save photos of 200 megapixels. Pillow stops at twice this number, so a file made to fill the memory is still refused.
+Image.MAX_IMAGE_PIXELS = 128_000_000
 _SESSION = None
 _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)

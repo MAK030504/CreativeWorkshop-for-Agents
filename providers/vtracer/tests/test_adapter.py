@@ -2,6 +2,7 @@
 
     .cw/envs/vtracer/bin/python -I providers/vtracer/tests/test_adapter.py
 """
+import io
 import json
 import os
 import re
@@ -461,6 +462,17 @@ class Handwriting(unittest.TestCase):
         self.assertIn("too small", self.font(cv2.resize(page, None, fx=0.45, fy=0.45, interpolation=cv2.INTER_AREA))["message"])
         self.assertIn("of the 8", self.font(page[:, :page.shape[1] // 2])["message"])
         self.assertEqual(self.font(extra_images=os.path.join(self.dir, "gone.png"))["code"], "input.unreadable")
+
+
+class LargePhotoTests(unittest.TestCase):
+    def test_a_photo_of_200_megapixels_opens_and_a_far_larger_file_does_not(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+        import adapter  # noqa: F401
+        # Pillow checks the size as it opens a file, before the pixels, so a header is enough.
+        with Image.open(io.BytesIO(b"P5 16320 12240 255\n")) as photo:
+            self.assertEqual(photo.size, (16320, 12240))
+        with self.assertRaises(Image.DecompressionBombError):
+            Image.open(io.BytesIO(b"P5 40000 40000 255\n"))
 
 
 if __name__ == "__main__":
