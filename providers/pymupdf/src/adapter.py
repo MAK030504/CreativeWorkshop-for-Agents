@@ -828,14 +828,23 @@ def _bookmark_view(doc, xref):
             spot = doc.resolve_names().get(value.removeprefix("/") if kind == "name" else value, {})
             if "to" in spot:
                 return "/XYZ %g %g %g" % (*spot["to"], spot.get("zoom") or 0)
+            if spot.get("dest", "").startswith("/"):    # a view such as /FitH 500
+                return spot["dest"]
     return None
 
 
 def _set_bookmarks(doc, bookmarks):
-    doc.set_toc(bookmarks)
-    for xref, (_, _, number, *dest) in zip(doc.get_outline_xrefs(), bookmarks):
-        if dest and dest[0].get("view"):
-            doc.xref_set_key(xref, "A/D", f"[{doc.page_xref(number - 1)} 0 R {dest[0]['view']}]")
+    # PyMuPDF closes the bookmark above the one that was closed, so that is written here as well.
+    doc.set_toc([[*item, {key: value for key, value in dest.items() if key != "collapse"}] for *item, dest in bookmarks],
+                collapse=0)
+    shown = {}          # for each level, how many bookmarks are in sight when the one above it is open
+    for xref, (level, _, number, dest) in reversed(list(zip(doc.get_outline_xrefs(), bookmarks))):
+        below = shown.pop(level + 1, 0)
+        if below:
+            doc.xref_set_key(xref, "Count", str(-below if dest.get("collapse") else below))
+        shown[level] = shown.get(level, 0) + 1 + (0 if dest.get("collapse") else below)
+        if dest.get("view"):
+            doc.xref_set_key(xref, "A/D", f"[{doc.page_xref(number - 1)} 0 R {dest['view']}]")
 
 
 def _interleaved_bookmarks(docs, places):
@@ -846,10 +855,11 @@ def _interleaved_bookmarks(docs, places):
             if dest.get("kind") == fitz.LINK_URI:
                 item = [level, title, -1, dest]
             else:
-                item = [level, title, moved[number - 1] + 1 if 0 < number <= len(moved) else -1]
-                if item[2] > 0:
-                    look = {key: dest[key] for key in ("color", "bold", "italic", "collapse") if key in dest}
-                    item.append({**look, "kind": fitz.LINK_GOTO, "view": _bookmark_view(doc, dest["xref"])})
+                look = {key: dest[key] for key in ("color", "bold", "italic", "collapse") if key in dest}
+                item = [level, title, -1, {**look, "kind": fitz.LINK_NONE}]
+                if 0 < number <= len(moved):
+                    item[2:] = [moved[number - 1] + 1,
+                                {**look, "kind": fitz.LINK_GOTO, "view": _bookmark_view(doc, dest["xref"])}]
             if level == 1 or not chapters:
                 chapters.append([])
             chapters[-1].append(item)

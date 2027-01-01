@@ -1333,6 +1333,44 @@ class InterleaveTests(AdapterTestCase):
                         made = self.interleave(named, back, back_order=order)["result"]["outputs"]["document"]["path"]
                         self.assertEqual(places(made), expected)
 
+    def test_bookmarks_keep_named_views_and_stay_open_or_closed(self):
+        path, back = (os.path.join(self.tmp, name) for name in ("front.pdf", "back.pdf"))
+        with fitz.open() as doc:
+            for _ in range(2):
+                doc.new_page(width=400, height=600)
+            doc.save(back)
+            # Open, closed inside open, and closed; a heading without a page and a website can be closed or open too.
+            doc.set_toc([[1, "Open", 1], [2, "Closed inside", 1], [3, "Deep", 2], [2, "View", 2], [1, "Closed", 2],
+                         [2, "Open inside", 2], [3, "Deeper", 1], [1, "Heading", 1], [2, "Below", 2],
+                         [1, "Site", -1, {"kind": fitz.LINK_URI, "uri": "https://example.org"}], [2, "Under", 2]])
+            xrefs = dict(zip([item[1] for item in doc.get_toc()], doc.get_outline_xrefs()))
+            for title, count in (("Open", 2), ("Closed inside", -1), ("Closed", -2), ("Open inside", 1), ("Heading", -1),
+                                 ("Site", 1)):
+                doc.xref_set_key(xrefs[title], "Count", str(count))
+            doc.xref_set_key(xrefs["Heading"], "A", "null")
+            doc.xref_set_key(xrefs["Heading"], "Dest", "null")
+            doc.xref_set_key(xrefs["Heading"], "F", "2")
+            views = {"Open": "/FitH 500", "View": "/FitR 10 20 300 400", "Deep": "/Fit", "Deeper": "/XYZ 30 400 2"}
+            doc.xref_set_key(doc.pdf_catalog(), "Names", "<</Dests<</Names[%s]>>>>" % "".join(
+                f"(go{title})[{doc.page_xref(0)} 0 R{view}]" for title, view in sorted(views.items())))
+            for title in views:
+                doc.xref_set_key(xrefs[title], "A/D", f"(go{title})")
+            doc.save(path)
+        for order in ("same", "reversed"):
+            made = self.interleave(path, back, back_order=order)["result"]["outputs"]["document"]["path"]
+            with fitz.open(path) as old, fitz.open(made) as doc:
+                before, after = old.get_toc(simple=False), doc.get_toc(simple=False)
+                self.assertEqual([item[:2] for item in after], [item[:2] for item in before])
+                for (_, title, _, was), (_, _, number, now) in zip(before, after):
+                    with self.subTest(order=order, title=title):
+                        self.assertEqual([now.get(key) for key in ("collapse", "bold", "uri")],
+                                         [was.get(key) for key in ("collapse", "bold", "uri")])
+                        self.assertEqual(doc.xref_get_key(now["xref"], "Count"), old.xref_get_key(was["xref"], "Count"))
+                        if title in views:
+                            place = doc.xref_get_key(now["xref"], "A/D")[1]
+                            self.assertEqual(place.split("R", 1)[1].strip(" ]"), views[title])
+                            self.assertEqual(number, 1)
+
     def test_mismatches_report_both_counts_before_writing(self):
         for a, b in [(1, 2), (3, 1)]:
             fronts = self.scan("fronts", range(a))
