@@ -371,23 +371,24 @@ class Artwork:
                 self._path(child, inner, visible, box, opacity, here)
             elif child.tag == f"{SVG}image":
                 self._picture(here, box)
-            else:
-                self._group(child, m, inner, visible, box, opacity, here)
+            elif not self._group(child, m, inner, visible, box, opacity, here):
+                continue                # what its children paint is already noted, and the gaps between them are still paper
             self.painted.append(box)
 
     def _group(self, group, m, inner, visible, box, opacity, here):
+        """Whether the whole group became one picture, which covers all of its box."""
         own = float(group.get("opacity", 1))
         blend = re.search(r"mix-blend-mode:\s*(?!normal)\w", group.get("style") or "")
         clips = self._clips(group, inner)
         if group.get("mask") or group.get("filter") or blend or clips is None or own < 1 and not self._single(group):
             self._picture(here, box)
-            return
+            return True
         clips = [clip for clip in clips if not self._covers(clip[0], box)]
         for path, _ in clips:
             corners = path_box(path) if path else (0, 0, 0, 0)
             visible = meet(visible, corners) if visible else None
         if visible is None:
-            return
+            return False
         if clips:
             self._add(self.writer.save)
             for path, even_odd in clips:
@@ -395,6 +396,7 @@ class Artwork:
         self._walk(group, inner, visible, opacity * own, here)
         if clips:
             self._add(self.writer.restore)
+        return False
 
     @staticmethod
     def _single(group):

@@ -122,6 +122,31 @@ class ArtworkTests(unittest.TestCase):
         self.assertEqual((tuple(middle[30:33]), tuple(middle[-33:-30])), ((128, 0, 127), (255, 127, 127)))
         self.assertEqual(props["pictures"], 1)
 
+    def test_gaps_in_a_group_are_still_paper(self):
+        corners = '<rect width="10" height="10"/><rect x="80" y="80" width="10" height="10"/>'
+        half = '<rect x="{0}" y="{0}" width="10" height="10" fill="#f00" fill-opacity=".5"/>'
+        groups = {"ordinary": f'<g transform="translate(1 0)">{corners}</g>',
+                  "nested": f'<g transform="translate(1 0)"><g transform="scale(1)">{corners}</g></g>',
+                  "clipped": f'<clipPath id="c"><path d="M0 0H95V95H0Z"/></clipPath><g clip-path="url(#c)">{corners}</g>'}
+        for kind in ("eps", "emf"):
+            for name, group in groups.items():
+                with self.subTest(kind=kind, group=name):
+                    _, props = self.draw(kind, group + half.format(40), (100, 100))
+                    self.assertEqual(props["pictures"], 0)              # the red one touches nothing
+                    _, props = self.draw(kind, group + half.format(75), (100, 100))
+                    self.assertEqual(props["pictures"], 1)
+        text, _ = self.draw("eps", groups["ordinary"] + half.format(75), (100, 100))
+        (wide, high, pixels), = eps_pictures(text)
+        last = (high - 3) * wide * 3
+        self.assertEqual((tuple(pixels[6:9]), tuple(pixels[last:][(wide - 3) * 3:][:3])), ((255, 127, 127), (128, 0, 0)))
+
+    def test_a_group_that_is_a_picture_covers_its_whole_box(self):
+        body = ('<filter id="b"><feGaussianBlur stdDeviation="1"/></filter><g filter="url(#b)"><rect width="10" height="10"/>'
+                '<rect x="80" y="80" width="10" height="10"/></g><rect x="40" y="40" width="10" height="10" fill="#f00" fill-opacity=".5"/>')
+        for kind in ("eps", "emf"):
+            with self.subTest(kind):
+                self.assertEqual(self.draw(kind, body, (100, 100))[1]["pictures"], 2)
+
     def test_what_lies_above_a_picture_is_not_in_it(self):
         body = ('<filter id="b"><feGaussianBlur stdDeviation="2"/></filter><circle cx="50" cy="25" r="12" filter="url(#b)"/>'
                 '<rect x="40" y="15" width="20" height="20" fill="#0f0"/>')
