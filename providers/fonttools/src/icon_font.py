@@ -69,6 +69,14 @@ def _usvg():
     return path
 
 
+def utf8(data):
+    """The SVG in UTF-8, because usvg reads nothing else. PowerShell saves UTF-16."""
+    try:
+        return data.decode("utf-16").encode() if data[:2] in (b"\xff\xfe", b"\xfe\xff") else data
+    except UnicodeError:
+        return data             # damaged, and usvg says so
+
+
 def _flatten(source, out, options):
     """Run usvg and return its complaints about fonts."""
     run = subprocess.run([_usvg(), "--indent", "none", "--resources-dir", os.path.dirname(source), *sum(options.items(), ()), source, out],
@@ -100,6 +108,7 @@ def _simplify(data, folder):
     """The drawing as plain paths. Lettering gets any font of its kind where it allows one, such as sans-serif. Lettering
     that names only fonts that are not installed is refused, because usvg leaves it out or draws it in a serif font."""
     source, out, trial = (os.path.join(folder, name) for name in ("icon.svg", "plain.svg", "trial.svg"))
+    data = utf8(data)
     with open(source, "wb") as file:
         file.write(data)
     lost, kinds = _flatten(source, out, {}), {}
